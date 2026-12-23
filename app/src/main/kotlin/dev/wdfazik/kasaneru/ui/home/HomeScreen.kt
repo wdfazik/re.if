@@ -94,6 +94,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.WavyProgressIndicatorDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedCard
@@ -2703,7 +2704,8 @@ private fun ContinueReadingCard(
         LinearWavyProgressIndicator(
           progress = { smoothProgress.coerceIn(0f, 1f) },
           amplitude = { if (reducedMotion) 0f else 1f },
-          waveSpeed = 0.dp,
+          wavelength = WavyProgressIndicatorDefaults.LinearDeterminateWavelength,
+          waveSpeed = if (reducedMotion) 0.dp else WavyProgressIndicatorDefaults.LinearDeterminateWavelength,
           modifier = Modifier
             .fillMaxWidth()
             .semantics { contentDescription = "Прогресс главы: $pctInt%" },
