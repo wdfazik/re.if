@@ -8,6 +8,7 @@ import android.net.Uri
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -54,6 +55,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -64,6 +67,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -617,8 +621,17 @@ fun ReaderScreen(
 
   LaunchedEffect(searchOpen) {
     if (searchOpen) {
-      runCatching { searchFocusRequester.requestFocus() }
+      runCatching {
+        searchFocusRequester.requestFocus()
+        keyboardController?.show()
+      }
     }
+  }
+
+  BackHandler(enabled = searchOpen) {
+    keyboardController?.hide()
+    searchOpen = false
+    inChapterQuery = ""
   }
 
   val classifiedParagraphs by produceState<List<ClassifiedParagraph>>(
@@ -1092,6 +1105,9 @@ fun ReaderScreen(
               }
             }
 
+            val readerBottomSystemInsets = WindowInsets.navigationBars.union(WindowInsets.ime)
+            val readerBottomInsetDp = readerBottomSystemInsets.asPaddingValues().calculateBottomPadding()
+
             Box(modifier = Modifier.fillMaxSize()) {
               LazyColumn(
                 state = listState,
@@ -1104,8 +1120,8 @@ fun ReaderScreen(
                 contentPadding = PaddingValues(
                   start = prefs.horizontalPaddingDp.dp,
                   end = prefs.horizontalPaddingDp.dp,
-                  top = statusBarTop + if (searchOpen) 136.dp else 72.dp,
-                  bottom = navBarBottom + if (hasSectionPills) 156.dp else 112.dp,
+                  top = statusBarTop + 72.dp,
+                  bottom = readerBottomInsetDp + if (searchOpen) 88.dp else if (hasSectionPills) 156.dp else 112.dp,
                 ),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(paragraphGapDp),
@@ -1350,15 +1366,15 @@ fun ReaderScreen(
                 }
               }
 
-              // Bottom area: either compact status bar (when chrome is hidden) OR unified scrubber dock (when chrome is visible)
-              val showScrubberDock = chromeVisible && totalParagraphs > 2
+              // Bottom area: search bar (above IME), compact status bar, or unified scrubber dock
+              val showScrubberDock = chromeVisible && totalParagraphs > 2 && !searchOpen
               Box(
                 modifier = Modifier
                   .align(Alignment.BottomCenter)
                   .fillMaxWidth(),
               ) {
                 androidx.compose.animation.AnimatedVisibility(
-                  visible = !showScrubberDock,
+                  visible = !showScrubberDock && !searchOpen,
                   enter = fadeIn(animationSpec = defaultFadeSpec),
                   exit = fadeOut(animationSpec = fastFadeSpec),
                   modifier = Modifier.align(Alignment.BottomCenter),
@@ -1371,9 +1387,177 @@ fun ReaderScreen(
                   )
                 }
 
+                // Bottom IME-aware in-chapter search bar (lifts cleanly above software keyboard)
+                androidx.compose.animation.AnimatedVisibility(
+                  visible = searchOpen,
+                  enter = if (reducedMotion) {
+                    fadeIn(animationSpec = fastFadeSpec)
+                  } else {
+                    slideInVertically(animationSpec = chromeEnterSlideSpec) { it } + fadeIn(animationSpec = fastFadeSpec)
+                  },
+                  exit = if (reducedMotion) {
+                    fadeOut(animationSpec = fastFadeSpec)
+                  } else {
+                    slideOutVertically(animationSpec = chromeExitSlideSpec) { it } + fadeOut(animationSpec = fastFadeSpec)
+                  },
+                  modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .windowInsetsPadding(readerBottomSystemInsets)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                  Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Row(
+                      modifier = Modifier.widthIn(max = 580.dp),
+                      horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      LiquidGlassIsland(
+                        shape = CircleShape,
+                        elevation = 8.dp,
+                        modifier = Modifier
+                          .weight(1f)
+                          .heightIn(min = 54.dp),
+                      ) {
+                        Row(
+                          modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 4.dp, end = 6.dp),
+                          verticalAlignment = Alignment.CenterVertically,
+                          horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                          OutlinedTextField(
+                            value = inChapterQuery,
+                            onValueChange = { q ->
+                              inChapterQuery = q
+                              activeMatchIndex = 0
+                            },
+                            placeholder = {
+                              Text(
+                                text = "Поиск по тексту главы…",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                              )
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                              onSearch = {
+                                keyboardController?.hide()
+                                if (searchMatchParagraphs.isNotEmpty()) {
+                                  val safeIdx = activeMatchIndex.coerceIn(0, searchMatchParagraphs.lastIndex)
+                                  jumpToSearchMatch(searchMatchParagraphs[safeIdx])
+                                }
+                              },
+                            ),
+                            shape = KasaneruExtendedShapes.full,
+                            colors = OutlinedTextFieldDefaults.colors(
+                              unfocusedContainerColor = Color.Transparent,
+                              focusedContainerColor = Color.Transparent,
+                              unfocusedBorderColor = Color.Transparent,
+                              focusedBorderColor = Color.Transparent,
+                            ),
+                            trailingIcon = {
+                              if (inChapterQuery.isNotEmpty()) {
+                                IconButton(onClick = { inChapterQuery = "" }) {
+                                  Icon(
+                                    imageVector = KasaneruIcons.Close,
+                                    contentDescription = "Очистить поиск",
+                                    modifier = Modifier.size(18.dp),
+                                  )
+                                }
+                              }
+                            },
+                            modifier = Modifier
+                              .weight(1f)
+                              .focusRequester(searchFocusRequester),
+                          )
+                          val matchCount = searchMatchParagraphs.size
+                          val safeActive = if (matchCount > 0) activeMatchIndex.coerceIn(0, matchCount - 1) else 0
+                          if (inChapterQuery.trim().length >= 2) {
+                            Text(
+                              text = if (matchCount > 0) "${safeActive + 1}/$matchCount" else "0",
+                              style = MaterialTheme.typography.labelMedium,
+                              color = if (matchCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                              modifier = Modifier
+                                .padding(horizontal = 4.dp)
+                                .semantics {
+                                  liveRegion = LiveRegionMode.Polite
+                                  contentDescription = if (matchCount > 0) {
+                                    "Совпадение ${safeActive + 1} из $matchCount"
+                                  } else {
+                                    "Совпадений не найдено"
+                                  }
+                                },
+                            )
+                          }
+                          IconButton(
+                            enabled = matchCount > 0,
+                            onClick = {
+                              if (matchCount > 0) {
+                                val prev = if (safeActive <= 0) matchCount - 1 else safeActive - 1
+                                activeMatchIndex = prev
+                                jumpToSearchMatch(searchMatchParagraphs[prev])
+                              }
+                            },
+                            modifier = Modifier.size(38.dp),
+                          ) {
+                            Icon(
+                              imageVector = KasaneruIcons.KeyboardArrowUp,
+                              contentDescription = "Предыдущее совпадение",
+                            )
+                          }
+                          IconButton(
+                            enabled = matchCount > 0,
+                            onClick = {
+                              if (matchCount > 0) {
+                                val next = (safeActive + 1) % matchCount
+                                activeMatchIndex = next
+                                jumpToSearchMatch(searchMatchParagraphs[next])
+                              }
+                            },
+                            modifier = Modifier.size(38.dp),
+                          ) {
+                            Icon(
+                              imageVector = KasaneruIcons.KeyboardArrowDown,
+                              contentDescription = "Следующее совпадение",
+                            )
+                          }
+                        }
+                      }
+
+                      LiquidGlassIsland(
+                        shape = CircleShape,
+                        elevation = 8.dp,
+                        modifier = Modifier.size(54.dp),
+                      ) {
+                        IconButton(
+                          onClick = {
+                            keyboardController?.hide()
+                            searchOpen = false
+                            inChapterQuery = ""
+                          },
+                          modifier = Modifier.fillMaxSize(),
+                        ) {
+                          Icon(
+                            imageVector = KasaneruIcons.Close,
+                            contentDescription = "Закрыть поиск по главе",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp),
+                          )
+                        }
+                      }
+                    }
+                  }
+                }
+
                 // Native M3E 1.5.0 HorizontalFloatingToolbar for Hands-Free Auto-Scroll
                 androidx.compose.animation.AnimatedVisibility(
-                  visible = autoScrollActive && !showScrubberDock,
+                  visible = autoScrollActive && !showScrubberDock && !searchOpen,
                   enter = if (reducedMotion) fadeIn(animationSpec = fastFadeSpec) else slideInVertically(animationSpec = chromeEnterSlideSpec) { it } + fadeIn(animationSpec = fastFadeSpec),
                   exit = if (reducedMotion) fadeOut(animationSpec = fastFadeSpec) else slideOutVertically(animationSpec = chromeExitSlideSpec) { it } + fadeOut(animationSpec = fastFadeSpec),
                   modifier = Modifier
@@ -1774,117 +1958,6 @@ fun ReaderScreen(
                       },
                     )
                   }
-                }
-              }
-            }
-          }
-
-          // Floating Liquid Glass in-chapter search pill
-          AnimatedVisibility(
-            visible = searchOpen,
-            enter = expandVertically(animationSpec = fastSizeSpec) + fadeIn(animationSpec = fastFadeSpec),
-            exit = shrinkVertically(animationSpec = fastSizeSpec) + fadeOut(animationSpec = fastFadeSpec),
-          ) {
-            LiquidGlassIsland(
-              shape = CircleShape,
-              elevation = 6.dp,
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Row(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(start = 6.dp, end = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-              ) {
-                OutlinedTextField(
-                  value = inChapterQuery,
-                  onValueChange = { q ->
-                    inChapterQuery = q
-                    activeMatchIndex = 0
-                  },
-                  placeholder = { Text("Поиск по тексту главы…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                  singleLine = true,
-                  keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                  keyboardActions = KeyboardActions(
-                    onSearch = {
-                      keyboardController?.hide()
-                      if (searchMatchParagraphs.isNotEmpty()) {
-                        val safeIdx = activeMatchIndex.coerceIn(0, searchMatchParagraphs.lastIndex)
-                        jumpToSearchMatch(searchMatchParagraphs[safeIdx])
-                      }
-                    },
-                  ),
-                  shape = KasaneruExtendedShapes.full,
-                  colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedContainerColor = Color.Transparent,
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedBorderColor = Color.Transparent,
-                    focusedBorderColor = Color.Transparent,
-                  ),
-                  trailingIcon = {
-                    if (inChapterQuery.isNotEmpty()) {
-                      IconButton(onClick = { inChapterQuery = "" }) {
-                        Icon(
-                          imageVector = KasaneruIcons.Close,
-                          contentDescription = "Очистить поиск",
-                          modifier = Modifier.size(18.dp),
-                        )
-                      }
-                    }
-                  },
-                  modifier = Modifier
-                    .weight(1f)
-                    .focusRequester(searchFocusRequester),
-                )
-                val matchCount = searchMatchParagraphs.size
-                val safeActive = if (matchCount > 0) activeMatchIndex.coerceIn(0, matchCount - 1) else 0
-                if (inChapterQuery.trim().length >= 2) {
-                  Text(
-                    text = if (matchCount > 0) "${safeActive + 1}/$matchCount" else "0",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (matchCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                      .padding(horizontal = 4.dp)
-                      .semantics {
-                        liveRegion = LiveRegionMode.Polite
-                        contentDescription = if (matchCount > 0) {
-                          "Совпадение ${safeActive + 1} из $matchCount"
-                        } else {
-                          "Совпадений не найдено"
-                        }
-                      },
-                  )
-                }
-                IconButton(
-                  enabled = matchCount > 0,
-                  onClick = {
-                    if (matchCount > 0) {
-                      val prev = if (safeActive <= 0) matchCount - 1 else safeActive - 1
-                      activeMatchIndex = prev
-                      jumpToSearchMatch(searchMatchParagraphs[prev])
-                    }
-                  },
-                ) {
-                  Icon(
-                    imageVector = KasaneruIcons.KeyboardArrowUp,
-                    contentDescription = "Предыдущее совпадение",
-                  )
-                }
-                IconButton(
-                  enabled = matchCount > 0,
-                  onClick = {
-                    if (matchCount > 0) {
-                      val next = (safeActive + 1) % matchCount
-                      activeMatchIndex = next
-                      jumpToSearchMatch(searchMatchParagraphs[next])
-                    }
-                  },
-                ) {
-                  Icon(
-                    imageVector = KasaneruIcons.KeyboardArrowDown,
-                    contentDescription = "Следующее совпадение",
-                  )
                 }
               }
             }

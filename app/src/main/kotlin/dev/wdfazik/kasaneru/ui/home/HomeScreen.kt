@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -51,6 +52,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -58,8 +61,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -257,6 +262,18 @@ fun HomeScreen(
   val chaptersListState = rememberSaveable(activeRoute, saver = LazyListState.Saver) { LazyListState() }
   val bookmarksListState = rememberSaveable(activeRoute, saver = LazyListState.Saver) { LazyListState() }
   val isBookmarksTab = state.filter == HomeFilter.BOOKMARKS
+  val searchActive = showSearch || state.searchQuery.isNotEmpty()
+  val keyboardController = LocalSoftwareKeyboardController.current
+
+  val closeSearch = {
+    keyboardController?.hide()
+    if (state.searchQuery.isNotEmpty()) onSearchQueryChange("")
+    showSearch = false
+  }
+
+  BackHandler(enabled = searchActive) {
+    closeSearch()
+  }
 
   LaunchedEffect(activeRoute) {
     showSearch = false
@@ -295,18 +312,20 @@ fun HomeScreen(
   val defaultFadeSpec = KasaneruMotion.defaultEffects<Float>(reducedMotion)
 
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-  val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+  val bottomSystemInsets = WindowInsets.navigationBars.union(WindowInsets.ime)
+  val bottomSystemInsetDp = bottomSystemInsets.asPaddingValues().calculateBottomPadding()
   val fallbackTopInset = statusBarTop + 92.dp
   val measuredTopInset = if (topHeaderHeightPx > 0) {
     with(density) { topHeaderHeightPx.toDp() }
   } else {
     fallbackTopInset
   }
-  val measuredBottomInset = if (bottomDockHeightPx > 0) {
+  val dockContentHeightDp = if (bottomDockHeightPx > 0) {
     with(density) { bottomDockHeightPx.toDp() }
   } else {
-    navBarBottom + 76.dp
+    74.dp
   }
+  val measuredBottomInset = bottomSystemInsetDp + dockContentHeightDp
   val surfaceColor = MaterialTheme.colorScheme.surface
 
   Scaffold(
@@ -441,36 +460,20 @@ fun HomeScreen(
           .background(topScrimBrush),
       )
 
-      // Floating Liquid Glass Top Islands (measure ONLY static header bar so expanding Search never relayouts LazyColumn!)
-      Column(
+      // Floating Liquid Glass Top Islands
+      HomeTopGlassHeader(
+        appBarTitle = appBarTitle,
+        activeRoute = activeRoute,
+        downloadProgress = dl,
+        reducedMotion = reducedMotion,
+        onSelectRoute = onSelectRoute,
         modifier = Modifier
           .align(Alignment.TopCenter)
-          .fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-      ) {
-        HomeTopGlassHeader(
-          appBarTitle = appBarTitle,
-          activeRoute = activeRoute,
-          downloadProgress = dl,
-          reducedMotion = reducedMotion,
-          onSelectRoute = onSelectRoute,
-          modifier = Modifier
-            .fillMaxWidth()
-            .onSizeChanged { if (topHeaderHeightPx != it.height) topHeaderHeightPx = it.height },
-        )
-        PinnedSearchField(
-          visible = showSearch || state.searchQuery.isNotEmpty(),
-          query = state.searchQuery,
-          reducedMotion = reducedMotion,
-          onQueryChange = onSearchQueryChange,
-          modifier = Modifier
-            .fillMaxWidth()
-            .widthIn(max = 600.dp)
-            .padding(horizontal = 16.dp),
-        )
-      }
+          .fillMaxWidth()
+          .onSizeChanged { if (topHeaderHeightPx != it.height) topHeaderHeightPx = it.height },
+      )
 
-      // Subtle bottom fade behind floating M3 bottom dock (cached per surfaceColor)
+      // Subtle bottom fade behind floating M3 bottom dock / search bar (lifts smoothly with IME)
       val bottomScrimBrush = remember(surfaceColor) {
         Brush.verticalGradient(
           colors = listOf(
@@ -484,15 +487,17 @@ fun HomeScreen(
         modifier = Modifier
           .align(Alignment.BottomCenter)
           .fillMaxWidth()
-          .height(measuredBottomInset + 14.dp)
+          .windowInsetsPadding(bottomSystemInsets)
+          .height(dockContentHeightDp + 14.dp)
           .background(bottomScrimBrush),
       )
 
-      // Bottom chrome stack: Snackbar + Isolated Jump-to-Top glass pill + Dual Liquid Glass Bottom Dock
+      // Bottom chrome stack: lifts smoothly above navigation bar AND software keyboard (IME)
       Column(
         modifier = Modifier
           .align(Alignment.BottomCenter)
-          .fillMaxWidth(),
+          .fillMaxWidth()
+          .windowInsetsPadding(bottomSystemInsets),
         horizontalAlignment = Alignment.CenterHorizontally,
       ) {
         Box(
@@ -508,7 +513,7 @@ fun HomeScreen(
           )
           HomeJumpToTopButton(
             activeListState = if (isBookmarksTab) bookmarksListState else chaptersListState,
-            hasCatalog = state.catalog != null,
+            hasCatalog = state.catalog != null && !searchActive,
             reducedMotion = reducedMotion,
             modifier = Modifier
               .align(Alignment.BottomEnd)
@@ -516,49 +521,61 @@ fun HomeScreen(
           )
         }
 
-        HomeBottomGlassDock(
-          isBookmarksSelected = isBookmarksTab,
-          bookmarksCount = bookmarks.size,
-          activeRoute = activeRoute,
-          searchActive = showSearch || state.searchQuery.isNotEmpty(),
-          ostEnabled = ostEnabled,
-          ostPlaying = ostPlaying,
-          hasCatalogChapters = state.catalog != null && state.catalog.chapters.isNotEmpty(),
-          allCached = allCached,
-          isDownloading = dl != null,
-          showOverflowMenu = showOverflowMenu,
-          reducedMotion = reducedMotion,
-          onSelectChapters = { onFilterChange(lastChapterFilter) },
-          onSelectBookmarks = { onFilterChange(HomeFilter.BOOKMARKS) },
-          onToggleSearch = {
-            val active = showSearch || state.searchQuery.isNotEmpty()
-            if (active) {
-              if (state.searchQuery.isNotEmpty()) onSearchQueryChange("")
-              showSearch = false
-            } else {
-              showSearch = true
-            }
-          },
-          onOpenOstSettings = onOpenOstSettings,
-          onOpenSettings = onOpenSettings,
-          onOpenOverflowMenu = { showOverflowMenu = true },
-          onDismissOverflowMenu = { showOverflowMenu = false },
-          onDownloadAll = {
-            showOverflowMenu = false
-            onDownloadAll()
-          },
-          onRefresh = {
-            showOverflowMenu = false
-            onRefresh()
-          },
-          onShowAbout = {
-            showOverflowMenu = false
-            showAbout = true
+        AnimatedContent(
+          targetState = searchActive,
+          transitionSpec = {
+            (fadeIn(animationSpec = fastFadeSpec) + scaleIn(animationSpec = fastScaleSpec, initialScale = 0.96f)) togetherWith
+              (fadeOut(animationSpec = fastFadeSpec) + scaleOut(animationSpec = fastScaleSpec, targetScale = 0.96f))
           },
           modifier = Modifier
             .fillMaxWidth()
             .onSizeChanged { if (bottomDockHeightPx != it.height) bottomDockHeightPx = it.height },
-        )
+          label = "homeBottomChromeMode",
+        ) { isSearchMode ->
+          if (isSearchMode) {
+            BottomSearchBar(
+              query = state.searchQuery,
+              reducedMotion = reducedMotion,
+              onQueryChange = onSearchQueryChange,
+              onClose = closeSearch,
+              modifier = Modifier.fillMaxWidth(),
+            )
+          } else {
+            HomeBottomGlassDock(
+              isBookmarksSelected = isBookmarksTab,
+              bookmarksCount = bookmarks.size,
+              activeRoute = activeRoute,
+              searchActive = false,
+              ostEnabled = ostEnabled,
+              ostPlaying = ostPlaying,
+              hasCatalogChapters = state.catalog != null && state.catalog.chapters.isNotEmpty(),
+              allCached = allCached,
+              isDownloading = dl != null,
+              showOverflowMenu = showOverflowMenu,
+              reducedMotion = reducedMotion,
+              onSelectChapters = { onFilterChange(lastChapterFilter) },
+              onSelectBookmarks = { onFilterChange(HomeFilter.BOOKMARKS) },
+              onToggleSearch = { showSearch = true },
+              onOpenOstSettings = onOpenOstSettings,
+              onOpenSettings = onOpenSettings,
+              onOpenOverflowMenu = { showOverflowMenu = true },
+              onDismissOverflowMenu = { showOverflowMenu = false },
+              onDownloadAll = {
+                showOverflowMenu = false
+                onDownloadAll()
+              },
+              onRefresh = {
+                showOverflowMenu = false
+                onRefresh()
+              },
+              onShowAbout = {
+                showOverflowMenu = false
+                showAbout = true
+              },
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
+        }
       }
     }
   }
@@ -990,7 +1007,6 @@ private fun HomeBottomGlassDock(
 
   Box(
     modifier = modifier
-      .navigationBarsPadding()
       .padding(horizontal = 12.dp, vertical = 10.dp),
     contentAlignment = Alignment.Center,
   ) {
@@ -1489,70 +1505,107 @@ private fun AdaptiveHomeLayout(
 }
 
 @Composable
-private fun PinnedSearchField(
-  visible: Boolean,
+private fun BottomSearchBar(
   query: String,
   reducedMotion: Boolean,
   onQueryChange: (String) -> Unit,
+  onClose: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val expandSpec = KasaneruMotion.defaultSpatial<IntSize>(reducedMotion)
-  val shrinkSpec = KasaneruMotion.fastSpatial<IntSize>(reducedMotion)
-  val enterFade = KasaneruMotion.defaultEffects<Float>(reducedMotion)
   val exitFade = KasaneruMotion.fastEffects<Float>(reducedMotion)
   val clearScale = KasaneruMotion.fastSpatial<Float>(reducedMotion)
   val focusRequester = remember { FocusRequester() }
   val keyboardController = LocalSoftwareKeyboardController.current
 
-  LaunchedEffect(visible) {
-    if (visible) {
-      runCatching { focusRequester.requestFocus() }
+  LaunchedEffect(Unit) {
+    runCatching {
+      focusRequester.requestFocus()
+      keyboardController?.show()
     }
   }
 
-  AnimatedVisibility(
-    visible = visible,
-    enter = expandVertically(animationSpec = expandSpec, expandFrom = Alignment.Top) + fadeIn(animationSpec = enterFade),
-    exit = shrinkVertically(animationSpec = shrinkSpec, shrinkTowards = Alignment.Top) + fadeOut(animationSpec = exitFade),
-    modifier = modifier,
+  Box(
+    modifier = modifier
+      .padding(horizontal = 12.dp, vertical = 10.dp),
+    contentAlignment = Alignment.Center,
   ) {
-    LiquidGlassIsland(
-      shape = CircleShape,
-      elevation = 6.dp,
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(top = 2.dp),
+    Row(
+      modifier = Modifier.widthIn(max = 560.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
     ) {
-      OutlinedTextField(
-        value = query,
-        onValueChange = onQueryChange,
-        placeholder = { Text("Поиск по главам и закладкам") },
-        leadingIcon = { Icon(KasaneruIcons.Search, contentDescription = null) },
-        trailingIcon = {
-          AnimatedVisibility(
-            visible = query.isNotEmpty(),
-            enter = scaleIn(animationSpec = clearScale, initialScale = 0.6f) + fadeIn(animationSpec = exitFade),
-            exit = scaleOut(animationSpec = clearScale, targetScale = 0.6f) + fadeOut(animationSpec = exitFade),
-          ) {
-            IconButton(onClick = { onQueryChange("") }) {
-              Icon(KasaneruIcons.Close, contentDescription = "Очистить поиск")
-            }
-          }
-        },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
-        shape = KasaneruExtendedShapes.full,
-        colors = OutlinedTextFieldDefaults.colors(
-          unfocusedContainerColor = Color.Transparent,
-          focusedContainerColor = Color.Transparent,
-          unfocusedBorderColor = Color.Transparent,
-          focusedBorderColor = Color.Transparent,
-        ),
+      LiquidGlassIsland(
+        shape = CircleShape,
+        elevation = 8.dp,
         modifier = Modifier
-          .fillMaxWidth()
-          .focusRequester(focusRequester),
-      )
+          .weight(1f)
+          .heightIn(min = 54.dp),
+      ) {
+        OutlinedTextField(
+          value = query,
+          onValueChange = onQueryChange,
+          placeholder = {
+            Text(
+              text = "Поиск по главам и закладкам",
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          },
+          leadingIcon = {
+            Icon(
+              imageVector = KasaneruIcons.Search,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+            )
+          },
+          trailingIcon = {
+            androidx.compose.animation.AnimatedVisibility(
+              visible = query.isNotEmpty(),
+              enter = scaleIn(animationSpec = clearScale, initialScale = 0.6f) + fadeIn(animationSpec = exitFade),
+              exit = scaleOut(animationSpec = clearScale, targetScale = 0.6f) + fadeOut(animationSpec = exitFade),
+            ) {
+              IconButton(onClick = { onQueryChange("") }) {
+                Icon(
+                  imageVector = KasaneruIcons.Close,
+                  contentDescription = "Очистить поиск",
+                  modifier = Modifier.size(18.dp),
+                )
+              }
+            }
+          },
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+          keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
+          shape = KasaneruExtendedShapes.full,
+          colors = OutlinedTextFieldDefaults.colors(
+            unfocusedContainerColor = Color.Transparent,
+            focusedContainerColor = Color.Transparent,
+            unfocusedBorderColor = Color.Transparent,
+            focusedBorderColor = Color.Transparent,
+          ),
+          modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(focusRequester),
+        )
+      }
+
+      LiquidGlassIsland(
+        shape = CircleShape,
+        elevation = 8.dp,
+        modifier = Modifier.size(54.dp),
+      ) {
+        IconButton(
+          onClick = onClose,
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          Icon(
+            imageVector = KasaneruIcons.Close,
+            contentDescription = "Закрыть поиск",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp),
+          )
+        }
+      }
     }
   }
 }
