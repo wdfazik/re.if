@@ -212,6 +212,12 @@ enum class ReaderTheme(val titleRu: String) {
   SEPIA("Сепия"),
 }
 
+@Serializable
+enum class SepiaAccent(val titleRu: String) {
+  ROUTE("Цвет ветки"),
+  BROWN("Коричневый"),
+}
+
 enum class ReaderFont(val titleRu: String) {
   SERIF("С засечками"),
   SANS("Без засечек"),
@@ -228,6 +234,7 @@ enum class HomeFilter(val titleRu: String) {
 data class ReaderPrefs(
   val activeRoute: IfRoute = IfRoute.GREED,
   val theme: ReaderTheme = ReaderTheme.NIGHT,
+  val sepiaAccent: SepiaAccent = SepiaAccent.ROUTE,
   val font: ReaderFont = ReaderFont.SERIF,
   val fontSizeSp: Float = 19f,
   val lineHeightMultiplier: Float = 1.60f,

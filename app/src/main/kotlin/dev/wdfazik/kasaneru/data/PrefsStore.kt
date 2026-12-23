@@ -57,6 +57,7 @@ class PrefsStore internal constructor(
   private object Keys {
     val ACTIVE_ROUTE = stringPreferencesKey("active_route")
     val THEME = stringPreferencesKey("theme")
+    val SEPIA_ACCENT = stringPreferencesKey("sepia_accent")
     val FONT = stringPreferencesKey("font")
     val FONT_SIZE = floatPreferencesKey("font_size")
     val LINE_HEIGHT = floatPreferencesKey("line_height")
@@ -114,6 +115,8 @@ class PrefsStore internal constructor(
     activeRoute = IfRoute.fromIdOrNull(p[Keys.ACTIVE_ROUTE]) ?: IfRoute.GREED,
     theme = p[Keys.THEME]?.let { runCatching { ReaderTheme.valueOf(it) }.getOrNull() }
       ?: ReaderTheme.NIGHT,
+    sepiaAccent = p[Keys.SEPIA_ACCENT]?.let { runCatching { SepiaAccent.valueOf(it) }.getOrNull() }
+      ?: SepiaAccent.ROUTE,
     font = p[Keys.FONT]?.let { runCatching { ReaderFont.valueOf(it) }.getOrNull() }
       ?: ReaderFont.SERIF,
     fontSizeSp = p[Keys.FONT_SIZE] ?: 19f,
@@ -137,6 +140,7 @@ class PrefsStore internal constructor(
   private fun writePrefsInto(p: androidx.datastore.preferences.core.MutablePreferences, next: ReaderPrefs) {
     p[Keys.ACTIVE_ROUTE] = next.activeRoute.id
     p[Keys.THEME] = next.theme.name
+    p[Keys.SEPIA_ACCENT] = next.sepiaAccent.name
     p[Keys.FONT] = next.font.name
     p[Keys.FONT_SIZE] = next.fontSizeSp.coerceIn(14f, 28f)
     p[Keys.LINE_HEIGHT] = next.lineHeightMultiplier.coerceIn(1.35f, 2.2f)

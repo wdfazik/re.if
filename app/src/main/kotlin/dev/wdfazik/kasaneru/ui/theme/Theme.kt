@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import dev.wdfazik.kasaneru.data.IfRoute
 import dev.wdfazik.kasaneru.data.ReaderTheme
+import dev.wdfazik.kasaneru.data.SepiaAccent
 
 private val StandardMotionScheme = MotionScheme.standard()
 private val ExpressiveMotionScheme = MotionScheme.expressive()
@@ -40,6 +41,7 @@ fun resolveSystemColorScheme(route: IfRoute = IfRoute.GREED): ColorScheme {
 fun KasaneruTheme(
   readerTheme: ReaderTheme = ReaderTheme.NIGHT,
   route: IfRoute = IfRoute.GREED,
+  sepiaAccent: SepiaAccent = SepiaAccent.ROUTE,
   content: @Composable () -> Unit,
 ) {
   val systemDark = isSystemInDarkTheme()
@@ -52,7 +54,7 @@ fun KasaneruTheme(
 
   val targetScheme = when (readerTheme) {
     ReaderTheme.SYSTEM -> resolveSystemColorScheme(route)
-    else -> staticColorSchemeFor(readerTheme, route)
+    else -> staticColorSchemeFor(readerTheme, route, sepiaAccent)
   }
 
   val view = LocalView.current

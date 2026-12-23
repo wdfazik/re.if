@@ -150,10 +150,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -889,6 +891,22 @@ private fun LiquidGlassRouteSwitcher(
           label = "routePillFg",
         )
 
+        val baseStyle = if (selected) {
+          KasaneruEmphasizedTypography.labelLarge
+        } else {
+          MaterialTheme.typography.labelLarge
+        }
+        val centeredLabelStyle = remember(baseStyle) {
+          baseStyle.copy(
+            lineHeight = 14.sp,
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+            lineHeightStyle = LineHeightStyle(
+              alignment = LineHeightStyle.Alignment.Center,
+              trim = LineHeightStyle.Trim.Both,
+            ),
+          )
+        }
+
         Box(
           modifier = Modifier
             .weight(1f)
@@ -908,18 +926,33 @@ private fun LiquidGlassRouteSwitcher(
             ),
           contentAlignment = Alignment.Center,
         ) {
-          Text(
-            text = "${route.sinNameRu} · ${route.sealKanji}",
-            style = if (selected) {
-              KasaneruEmphasizedTypography.labelLarge
-            } else {
-              MaterialTheme.typography.labelLarge
-            },
-            color = contentColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 10.dp),
-          )
+          Row(
+            modifier = Modifier
+              .padding(horizontal = 10.dp)
+              .offset(y = (-0.5).dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+          ) {
+            Text(
+              text = route.sinNameRu,
+              style = centeredLabelStyle,
+              color = contentColor,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = "·",
+              style = centeredLabelStyle,
+              color = contentColor.copy(alpha = 0.75f),
+              maxLines = 1,
+            )
+            Text(
+              text = route.sealKanji,
+              style = centeredLabelStyle,
+              color = contentColor,
+              maxLines = 1,
+            )
+          }
         }
       }
     }

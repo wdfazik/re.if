@@ -20,6 +20,7 @@ import dev.wdfazik.kasaneru.data.IfRoute
 import dev.wdfazik.kasaneru.data.IllustrationCache
 import dev.wdfazik.kasaneru.data.NewChaptersWorker
 import dev.wdfazik.kasaneru.data.ReaderTheme
+import dev.wdfazik.kasaneru.data.SepiaAccent
 import dev.wdfazik.kasaneru.ui.KasaneruViewModel
 import dev.wdfazik.kasaneru.ui.LocalVolumeKeyController
 import dev.wdfazik.kasaneru.ui.VolumeKeyController
@@ -38,14 +39,15 @@ class MainActivity : ComponentActivity() {
     extractDeepLink(intent)
     enableEdgeToEdge()
     setContent {
-      val themeAndRoute by remember(viewModel) {
-        viewModel.prefs.map { it.theme to it.activeRoute }.distinctUntilChanged()
-      }.collectAsStateWithLifecycle(initialValue = ReaderTheme.NIGHT to IfRoute.GREED)
+      val themeConfig by remember(viewModel) {
+        viewModel.prefs.map { Triple(it.theme, it.activeRoute, it.sepiaAccent) }.distinctUntilChanged()
+      }.collectAsStateWithLifecycle(initialValue = Triple(ReaderTheme.NIGHT, IfRoute.GREED, SepiaAccent.ROUTE))
       val deepLinkChapterId by pendingDeepLinkChapterId.collectAsStateWithLifecycle()
       CompositionLocalProvider(LocalVolumeKeyController provides volumeKeyController) {
         KasaneruTheme(
-          readerTheme = themeAndRoute.first,
-          route = themeAndRoute.second,
+          readerTheme = themeConfig.first,
+          route = themeConfig.second,
+          sepiaAccent = themeConfig.third,
         ) {
           Surface(
             modifier = Modifier.fillMaxSize(),

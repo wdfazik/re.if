@@ -6,6 +6,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 import dev.wdfazik.kasaneru.data.IfRoute
 import dev.wdfazik.kasaneru.data.ReaderTheme
+import dev.wdfazik.kasaneru.data.SepiaAccent
 
 // ==================== GREED IF (Kasaneru · emerald) ====================
 
@@ -162,7 +163,58 @@ val PaperColorScheme = lightColorScheme(
   scrim = Color(0xFF000000),
 )
 
-// Sepia (Aged parchment for long night/evening reading)
+// Sepia (Aged parchment with Greed emerald accent)
+val GreedSepiaColorScheme = lightColorScheme(
+  primary = Color(0xFF1E6B4B),
+  onPrimary = Color(0xFFFFF8EC),
+  primaryContainer = Color(0xFFBDD8C5),
+  onPrimaryContainer = Color(0xFF072719),
+  secondary = Color(0xFF5A6552),
+  onSecondary = Color(0xFFFFF8EC),
+  secondaryContainer = Color(0xFFDDD8C3),
+  onSecondaryContainer = Color(0xFF1E2417),
+  tertiary = Color(0xFFA3392F),
+  onTertiary = Color(0xFFFFFFFF),
+  tertiaryContainer = Color(0xFFF9D6D2),
+  onTertiaryContainer = Color(0xFF3A0A06),
+  background = Color(0xFFEBDFC6),
+  onBackground = Color(0xFF33281A),
+  surface = Color(0xFFEBDFC6),
+  onSurface = Color(0xFF33281A),
+  surfaceDim = Color(0xFFD8C6A3),
+  surfaceBright = Color(0xFFF6EEDC),
+  surfaceVariant = Color(0xFFE0D1B4),
+  onSurfaceVariant = Color(0xFF564733),
+  surfaceContainerLowest = Color(0xFFF8F1E2),
+  surfaceContainerLow = Color(0xFFF3E9D5),
+  surfaceContainer = Color(0xFFE7D8BC),
+  surfaceContainerHigh = Color(0xFFDFCEA9),
+  surfaceContainerHighest = Color(0xFFD6C39B),
+  outline = Color(0xFF7D6B51),
+  outlineVariant = Color(0xFFCBB897),
+  inverseSurface = Color(0xFF33281A),
+  inverseOnSurface = Color(0xFFF8F1E2),
+  inversePrimary = Color(0xFF7AD6AC),
+  error = Color(0xFFA33026),
+  onError = Color(0xFFFFFFFF),
+  errorContainer = Color(0xFFF6D4CE),
+  onErrorContainer = Color(0xFF3B0905),
+  primaryFixed = Color(0xFFC7E4D1),
+  primaryFixedDim = Color(0xFF7AD6AC),
+  onPrimaryFixed = Color(0xFF072719),
+  onPrimaryFixedVariant = Color(0xFF165239),
+  secondaryFixed = Color(0xFFDDD8C3),
+  secondaryFixedDim = Color(0xFFC0BBA4),
+  onSecondaryFixed = Color(0xFF1E2417),
+  onSecondaryFixedVariant = Color(0xFF454E3E),
+  tertiaryFixed = Color(0xFFF9D6D2),
+  tertiaryFixedDim = Color(0xFFE08C84),
+  onTertiaryFixed = Color(0xFF3A0A06),
+  onTertiaryFixedVariant = Color(0xFF7B261E),
+  scrim = Color(0xFF1F160C),
+)
+
+// Sepia (Classic warm brown parchment — used for both routes when SepiaAccent.BROWN is selected)
 val SepiaColorScheme = lightColorScheme(
   primary = Color(0xFF7D4F17),
   onPrimary = Color(0xFFFFF8EC),
@@ -172,10 +224,10 @@ val SepiaColorScheme = lightColorScheme(
   onSecondary = Color(0xFFFFF8EC),
   secondaryContainer = Color(0xFFE5D4BA),
   onSecondaryContainer = Color(0xFF261C0E),
-  tertiary = Color(0xFFA3392F),
-  onTertiary = Color(0xFFFFFFFF),
-  tertiaryContainer = Color(0xFFF9D6D2),
-  onTertiaryContainer = Color(0xFF3A0A06),
+  tertiary = Color(0xFF8C5A22),
+  onTertiary = Color(0xFFFFF8EC),
+  tertiaryContainer = Color(0xFFF0D7AE),
+  onTertiaryContainer = Color(0xFF2B1702),
   background = Color(0xFFEBDFC6),
   onBackground = Color(0xFF33281A),
   surface = Color(0xFFEBDFC6),
@@ -415,17 +467,26 @@ val PrideSepiaColorScheme = lightColorScheme(
   scrim = Color(0xFF1F160C),
 )
 
-fun staticColorSchemeFor(readerTheme: ReaderTheme, route: IfRoute): ColorScheme = when (route) {
-  IfRoute.GREED -> when (readerTheme) {
-    ReaderTheme.NIGHT, ReaderTheme.SYSTEM -> NightColorScheme
-    ReaderTheme.OLED -> OledColorScheme
-    ReaderTheme.PAPER -> PaperColorScheme
-    ReaderTheme.SEPIA -> SepiaColorScheme
+fun staticColorSchemeFor(
+  readerTheme: ReaderTheme,
+  route: IfRoute,
+  sepiaAccent: SepiaAccent = SepiaAccent.ROUTE,
+): ColorScheme {
+  if (readerTheme == ReaderTheme.SEPIA && sepiaAccent == SepiaAccent.BROWN) {
+    return SepiaColorScheme
   }
-  IfRoute.PRIDE -> when (readerTheme) {
-    ReaderTheme.NIGHT, ReaderTheme.SYSTEM -> PrideNightColorScheme
-    ReaderTheme.OLED -> PrideOledColorScheme
-    ReaderTheme.PAPER -> PridePaperColorScheme
-    ReaderTheme.SEPIA -> PrideSepiaColorScheme
+  return when (route) {
+    IfRoute.GREED -> when (readerTheme) {
+      ReaderTheme.NIGHT, ReaderTheme.SYSTEM -> NightColorScheme
+      ReaderTheme.OLED -> OledColorScheme
+      ReaderTheme.PAPER -> PaperColorScheme
+      ReaderTheme.SEPIA -> GreedSepiaColorScheme
+    }
+    IfRoute.PRIDE -> when (readerTheme) {
+      ReaderTheme.NIGHT, ReaderTheme.SYSTEM -> PrideNightColorScheme
+      ReaderTheme.OLED -> PrideOledColorScheme
+      ReaderTheme.PAPER -> PridePaperColorScheme
+      ReaderTheme.SEPIA -> PrideSepiaColorScheme
+    }
   }
 }

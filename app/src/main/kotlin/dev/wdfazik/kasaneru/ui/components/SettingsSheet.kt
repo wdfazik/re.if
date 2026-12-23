@@ -101,6 +101,7 @@ import dev.wdfazik.kasaneru.data.PrefsStore
 import dev.wdfazik.kasaneru.data.ReaderFont
 import dev.wdfazik.kasaneru.data.ReaderPrefs
 import dev.wdfazik.kasaneru.data.ReaderTheme
+import dev.wdfazik.kasaneru.data.SepiaAccent
 import dev.wdfazik.kasaneru.ui.theme.KasaneruEmphasizedTypography
 import dev.wdfazik.kasaneru.ui.theme.KasaneruExtendedShapes
 import dev.wdfazik.kasaneru.ui.theme.KasaneruMotion
@@ -263,9 +264,47 @@ fun SettingsSheet(
               ThemeSwatchItem(
                 theme = theme,
                 route = activeRoute,
+                sepiaAccent = prefs.sepiaAccent,
                 selected = prefs.theme == theme,
                 reducedMotion = reducedMotion,
                 onClick = { onUpdatePrefs { it.copy(theme = theme) } },
+              )
+            }
+          }
+
+          AnimatedVisibility(
+            visible = prefs.theme == ReaderTheme.SEPIA,
+            enter = androidx.compose.animation.expandVertically(
+              animationSpec = KasaneruMotion.defaultSpatial(reducedMotion),
+            ) + fadeIn(animationSpec = KasaneruMotion.defaultEffects(reducedMotion)),
+            exit = androidx.compose.animation.shrinkVertically(
+              animationSpec = KasaneruMotion.fastSpatial(reducedMotion),
+            ) + fadeOut(animationSpec = KasaneruMotion.fastEffects(reducedMotion)),
+          ) {
+            Column(
+              modifier = Modifier.padding(top = 4.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Text(
+                text = "Акцент в «Сепии»",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              ConnectedButtonGroup(
+                items = SepiaAccent.entries,
+                selectedItem = prefs.sepiaAccent,
+                labelFor = { accent ->
+                  when (accent) {
+                    SepiaAccent.ROUTE -> if (activeRoute == IfRoute.GREED) "Зелёный" else "Красный"
+                    SepiaAccent.BROWN -> "Коричневый"
+                  }
+                },
+                onSelect = { accent -> onUpdatePrefs { it.copy(sepiaAccent = accent) } },
+              )
+              Text(
+                text = "Зелёный для Жадности и красный для Гордыни, либо коричневый везде",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
           }
@@ -750,12 +789,17 @@ private fun SectionLabel(text: String) {
 private fun ThemeSwatchItem(
   theme: ReaderTheme,
   route: IfRoute,
+  sepiaAccent: SepiaAccent,
   selected: Boolean,
   reducedMotion: Boolean,
   onClick: () -> Unit,
 ) {
   val systemScheme = if (theme == ReaderTheme.SYSTEM) resolveSystemColorScheme(route) else null
-  val previewScheme = if (theme == ReaderTheme.SYSTEM) systemScheme!! else staticColorSchemeFor(theme, route)
+  val previewScheme = if (theme == ReaderTheme.SYSTEM) {
+    systemScheme!!
+  } else {
+    staticColorSchemeFor(theme, route, sepiaAccent)
+  }
   val previewSurface = previewScheme.surface
   val previewText = previewScheme.onSurface
   val previewAccent = previewScheme.primary
