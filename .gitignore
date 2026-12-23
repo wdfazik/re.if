@@ -9,5 +9,11 @@
 .externalNativeBuild
 .cxx
 local.properties
+keystore.properties
+keystore/
+*.jks
+*.keystore
+*.p12
+*.b64
 *.mp4
 *.apk

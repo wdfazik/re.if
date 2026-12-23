@@ -1,8 +1,31 @@
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
   alias(libs.plugins.kotlin.serialization)
 }
+
+val localKeystoreProps = Properties().apply {
+  val propsFile = rootProject.file("keystore.properties")
+  if (propsFile.isFile) {
+    propsFile.inputStream().use { load(it) }
+  }
+}
+
+val releaseStorePath = System.getenv("SIGNING_KEYSTORE_PATH")
+  ?: localKeystoreProps.getProperty("storeFile")
+val releaseStorePassword = System.getenv("SIGNING_STORE_PASSWORD")
+  ?: localKeystoreProps.getProperty("storePassword")
+val releaseKeyAlias = System.getenv("SIGNING_KEY_ALIAS")
+  ?: localKeystoreProps.getProperty("keyAlias")
+val releaseKeyPassword = System.getenv("SIGNING_KEY_PASSWORD")
+  ?: localKeystoreProps.getProperty("keyPassword")
+val hasReleaseSigning = !releaseStorePath.isNullOrBlank() &&
+  !releaseStorePassword.isNullOrBlank() &&
+  !releaseKeyAlias.isNullOrBlank() &&
+  !releaseKeyPassword.isNullOrBlank() &&
+  file(releaseStorePath).isFile
 
 android {
   namespace = "dev.wdfazik.kasaneru"
@@ -20,11 +43,29 @@ android {
     versionName = "1.0.8"
   }
 
+  signingConfigs {
+    if (hasReleaseSigning) {
+      create("release") {
+        storeFile = file(releaseStorePath!!)
+        storePassword = releaseStorePassword
+        keyAlias = releaseKeyAlias
+        keyPassword = releaseKeyPassword
+        enableV1Signing = true
+        enableV2Signing = true
+        enableV3Signing = true
+      }
+    }
+  }
+
   buildTypes {
     release {
       isMinifyEnabled = true
       isShrinkResources = true
-      signingConfig = signingConfigs.getByName("debug")
+      signingConfig = if (hasReleaseSigning) {
+        signingConfigs.getByName("release")
+      } else {
+        signingConfigs.getByName("debug")
+      }
       proguardFiles(
         getDefaultProguardFile("proguard-android-optimize.txt"),
         "proguard-rules.pro"
