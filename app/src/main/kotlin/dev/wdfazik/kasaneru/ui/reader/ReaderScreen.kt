@@ -170,15 +170,23 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text as semanticsText
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -191,6 +199,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import dev.wdfazik.kasaneru.data.CatalogResponse
 import dev.wdfazik.kasaneru.data.ChapterImageSpec
@@ -228,6 +237,7 @@ import dev.wdfazik.kasaneru.ui.components.QuoteCardSheet
 import dev.wdfazik.kasaneru.ui.theme.KasaneruEmphasizedTypography
 import dev.wdfazik.kasaneru.ui.theme.KasaneruExtendedShapes
 import dev.wdfazik.kasaneru.ui.theme.KasaneruMotion
+import dev.wdfazik.kasaneru.ui.theme.KasaneruSerifFontFamily
 import dev.wdfazik.kasaneru.ui.theme.LocalReducedMotion
 import dev.wdfazik.kasaneru.ui.theme.readerFontFamily
 import dev.wdfazik.kasaneru.ui.theme.rememberExpressivePressShape
@@ -242,6 +252,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -2108,26 +2119,13 @@ private fun ProseParagraphItem(
   val latestOnToggleBookmark by rememberUpdatedState(onToggleBookmark)
   val latestOnOpenParagraphActions by rememberUpdatedState(onOpenParagraphActions)
 
-  val dropCapSize = (fontSizeSp * 1.55f).sp
   val formatted = remember(
     para.baseFormatted,
-    useDropCap,
-    accentColor,
-    dropCapSize,
     activeSearchNeedle,
     highlightBg,
     highlightFg,
   ) {
-    if (useDropCap) {
-      applyParagraphDecorations(
-        base = para.baseFormatted,
-        dropCapColor = accentColor,
-        dropCapFontSize = dropCapSize,
-        highlightQuery = activeSearchNeedle,
-        highlightBackground = highlightBg,
-        highlightForeground = highlightFg,
-      )
-    } else if (activeSearchNeedle.isNotEmpty()) {
+    if (activeSearchNeedle.isNotEmpty()) {
       applyParagraphDecorations(
         base = para.baseFormatted,
         highlightQuery = activeSearchNeedle,
@@ -2194,15 +2192,27 @@ private fun ProseParagraphItem(
   if (isBookmarked && !everBookmarked) everBookmarked = true
 
   if (!isBookmarked && !everBookmarked) {
-    Text(
-      text = formatted,
-      style = textStyle,
-      color = textColor,
-      modifier = Modifier
-        .widthIn(max = ReaderMaxMeasure)
-        .fillMaxWidth()
-        .then(interactionModifier),
-    )
+    val baseMod = Modifier
+      .widthIn(max = ReaderMaxMeasure)
+      .fillMaxWidth()
+      .then(interactionModifier)
+    if (useDropCap) {
+      DropCapParagraph(
+        text = formatted,
+        textStyle = textStyle,
+        textColor = textColor,
+        accentColor = accentColor,
+        fontSizeSp = fontSizeSp,
+        modifier = baseMod,
+      )
+    } else {
+      Text(
+        text = formatted,
+        style = textStyle,
+        color = textColor,
+        modifier = baseMod,
+      )
+    }
     return
   }
 
@@ -2284,12 +2294,195 @@ private fun ProseParagraphItem(
       }
     }
 
+    if (useDropCap) {
+      DropCapParagraph(
+        text = formatted,
+        textStyle = textStyle,
+        textColor = textColor,
+        accentColor = accentColor,
+        fontSizeSp = fontSizeSp,
+        modifier = Modifier.fillMaxWidth(),
+      )
+    } else {
+      Text(
+        text = formatted,
+        style = textStyle,
+        color = textColor,
+        modifier = Modifier.fillMaxWidth(),
+      )
+    }
+  }
+}
+
+private class DropCapLayoutCache {
+  var keyWidth: Int = -1
+  var dropResult: TextLayoutResult? = null
+  var sideResult: TextLayoutResult? = null
+  var belowResult: TextLayoutResult? = null
+  var dropX: Float = 0f
+  var dropY: Float = 0f
+  var sideX: Float = 0f
+  var sideY: Float = 0f
+  var belowY: Float = 0f
+  var totalHeight: Int = 1
+}
+
+/**
+ * True editorial floated 2-line drop cap (matching the website's `3.4em` `::first-letter` float).
+ * Measures the display serif initial and wraps the first 2 lines beside it with exact
+ * Line-2 baseline alignment, then flows the remaining paragraph full-width underneath.
+ */
+@Composable
+private fun DropCapParagraph(
+  text: AnnotatedString,
+  textStyle: TextStyle,
+  textColor: Color,
+  accentColor: Color,
+  fontSizeSp: Float,
+  modifier: Modifier = Modifier,
+) {
+  val plain = text.text
+  if (plain.length < 2 || !plain[0].isLetterOrDigit()) {
     Text(
-      text = formatted,
+      text = text,
       style = textStyle,
       color = textColor,
-      modifier = Modifier.fillMaxWidth(),
+      modifier = modifier,
     )
+    return
+  }
+
+  val textMeasurer = rememberTextMeasurer()
+  val firstChar = remember(plain) { plain.substring(0, 1) }
+  val restText = remember(text) { text.subSequence(1, text.length) }
+  val firstCharBg = remember(text) {
+    text.spanStyles.firstOrNull {
+      it.start == 0 && it.end > 0 && it.item.background != Color.Unspecified
+    }?.item?.background ?: Color.Unspecified
+  }
+
+  val bodyStyle = remember(textStyle, textColor) { textStyle.copy(color = textColor) }
+  val dropCapStyle = remember(fontSizeSp, textStyle.lineHeight, accentColor, firstCharBg) {
+    // Compute exact 2-line cap height: top of line 1 caps to baseline of line 2 (~3.4x body size).
+    val capRatio = 0.68f
+    val lhSp = if (textStyle.lineHeight.isSp) {
+      textStyle.lineHeight.value.coerceIn(fontSizeSp * 1.25f, fontSizeSp * 1.95f)
+    } else {
+      fontSizeSp * 1.60f
+    }
+    val dropFontSizeSp = ((lhSp + fontSizeSp * capRatio) / capRatio)
+      .coerceIn(fontSizeSp * 3.05f, fontSizeSp * 3.85f)
+    TextStyle(
+      fontFamily = KasaneruSerifFontFamily,
+      fontWeight = FontWeight.Bold,
+      fontSize = dropFontSizeSp.sp,
+      lineHeight = dropFontSizeSp.sp,
+      color = accentColor,
+      background = firstCharBg,
+      platformStyle = PlatformTextStyle(includeFontPadding = false),
+      lineHeightStyle = LineHeightStyle(
+        alignment = LineHeightStyle.Alignment.Top,
+        trim = LineHeightStyle.Trim.Both,
+      ),
+    )
+  }
+
+  val cache = remember(text, bodyStyle, dropCapStyle) { DropCapLayoutCache() }
+
+  Layout(
+    content = {},
+    modifier = modifier
+      .semantics { semanticsText = text }
+      .drawBehind {
+        val drop = cache.dropResult ?: return@drawBehind
+        val side = cache.sideResult ?: return@drawBehind
+        drawText(
+          textLayoutResult = drop,
+          topLeft = Offset(cache.dropX, cache.dropY),
+        )
+        drawText(
+          textLayoutResult = side,
+          topLeft = Offset(cache.sideX, cache.sideY),
+        )
+        cache.belowResult?.let { below ->
+          drawText(
+            textLayoutResult = below,
+            topLeft = Offset(0f, cache.belowY),
+          )
+        }
+      },
+  ) { _, constraints ->
+    val maxWidthPx = constraints.maxWidth.coerceAtLeast(1)
+    if (cache.keyWidth != maxWidthPx || cache.dropResult == null) {
+      val dropResult = textMeasurer.measure(
+        text = AnnotatedString(firstChar),
+        style = dropCapStyle,
+        maxLines = 1,
+        softWrap = false,
+      )
+      val glyphLeft = dropResult.getLineLeft(0)
+      val glyphRight = dropResult.getLineRight(0)
+      val dropVisualWidth = ceil((glyphRight - glyphLeft).coerceAtLeast(dropResult.size.width.toFloat())).toInt()
+      val gapPx = (fontSizeSp * 0.28f).sp.toPx().roundToInt().coerceAtLeast(6)
+      val sideX = (dropVisualWidth + gapPx).coerceAtMost((maxWidthPx * 0.48f).roundToInt())
+      val sideWidthPx = (maxWidthPx - sideX).coerceAtLeast(1)
+
+      val sideResult = textMeasurer.measure(
+        text = restText,
+        style = bodyStyle,
+        constraints = Constraints(maxWidth = sideWidthPx),
+        maxLines = 2,
+        softWrap = true,
+      )
+
+      val anchorLine = if (sideResult.lineCount >= 2) 1 else 0
+      val rawDropY = sideResult.getLineBaseline(anchorLine) - dropResult.firstBaseline
+      val topPad = (-rawDropY).coerceAtLeast(0f)
+      val dropY = rawDropY + topPad
+      val sideY = topPad
+
+      val belowResult: TextLayoutResult?
+      val belowY: Float
+      if (sideResult.lineCount >= 2) {
+        var belowStart = sideResult.getLineEnd(1, visibleEnd = true)
+        while (belowStart < restText.length && restText[belowStart] == ' ') {
+          belowStart += 1
+        }
+        if (belowStart < restText.length) {
+          belowResult = textMeasurer.measure(
+            text = restText.subSequence(belowStart, restText.length),
+            style = bodyStyle,
+            constraints = Constraints(maxWidth = maxWidthPx),
+            softWrap = true,
+          )
+          belowY = sideY + sideResult.getLineBottom(1)
+        } else {
+          belowResult = null
+          belowY = 0f
+        }
+      } else {
+        belowResult = null
+        belowY = 0f
+      }
+
+      val bottomPx = if (belowResult != null) {
+        belowY + belowResult.size.height
+      } else {
+        max(sideY + sideResult.size.height.toFloat(), dropY + dropResult.size.height.toFloat())
+      }
+
+      cache.keyWidth = maxWidthPx
+      cache.dropResult = dropResult
+      cache.sideResult = sideResult
+      cache.belowResult = belowResult
+      cache.dropX = -glyphLeft
+      cache.dropY = dropY
+      cache.sideX = sideX.toFloat()
+      cache.sideY = sideY
+      cache.belowY = belowY
+      cache.totalHeight = ceil(bottomPx).toInt().coerceAtLeast(1)
+    }
+    layout(maxWidthPx, cache.totalHeight) {}
   }
 }
 
