@@ -30,18 +30,25 @@ fun LiquidGlassIsland(
   shape: Shape = CircleShape,
   elevation: Dp = 3.dp,
   @Suppress("UNUSED_PARAMETER") tintAlpha: Float? = null,
-  containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+  containerColor: Color = Color.Unspecified,
   contentAlignment: Alignment = Alignment.Center,
   content: @Composable BoxScope.() -> Unit,
 ) {
   val colorScheme = MaterialTheme.colorScheme
   val surfaceColor = colorScheme.surface
   val isDark = remember(surfaceColor) { surfaceColor.luminance() < 0.5f }
+  val resolvedContainerColor = if (containerColor != Color.Unspecified) {
+    containerColor
+  } else if (isDark) {
+    colorScheme.surfaceContainerHigh
+  } else {
+    colorScheme.surfaceContainerLowest
+  }
   val outlineVariant = colorScheme.outlineVariant
   val border = remember(outlineVariant, isDark) {
     BorderStroke(
       width = 1.dp,
-      color = outlineVariant.copy(alpha = if (isDark) 0.72f else 0.55f),
+      color = outlineVariant.copy(alpha = if (isDark) 0.72f else 0.78f),
     )
   }
   val clampedElevation = elevation.coerceAtMost(4.dp)
@@ -49,7 +56,7 @@ fun LiquidGlassIsland(
   Surface(
     modifier = modifier,
     shape = shape,
-    color = containerColor,
+    color = resolvedContainerColor,
     contentColor = colorScheme.onSurface,
     shadowElevation = clampedElevation,
     border = border,
