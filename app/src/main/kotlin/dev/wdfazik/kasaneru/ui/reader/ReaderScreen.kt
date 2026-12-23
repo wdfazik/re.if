@@ -190,12 +190,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import dev.wdfazik.kasaneru.data.CatalogResponse
 import dev.wdfazik.kasaneru.data.ChapterImageSpec
 import dev.wdfazik.kasaneru.data.ChapterMeta
 import dev.wdfazik.kasaneru.data.ChapterProgress
 import dev.wdfazik.kasaneru.data.IfRoute
 import dev.wdfazik.kasaneru.data.IllustrationCache
+import dev.wdfazik.kasaneru.data.IllustrationLoadResult
 import dev.wdfazik.kasaneru.data.ParagraphBookmark
 import dev.wdfazik.kasaneru.data.ReaderPrefs
 import dev.wdfazik.kasaneru.data.TitleEchoVariant
@@ -3195,21 +3197,25 @@ private fun ChapterIllustration(
   val context = LocalContext.current
   var bitmap by remember(spec.url) { mutableStateOf(IllustrationCache.peekMemory(spec.url)) }
   val cachedAspectRatio = remember(spec.url) { IllustrationCache.peekAspectRatio(spec.url) }
-  var loadFailed by remember(spec.url) { mutableStateOf(false) }
+  var errorMessage by remember(spec.url) { mutableStateOf<String?>(null) }
   var retryNonce by remember(spec.url) { mutableIntStateOf(0) }
 
   LaunchedEffect(spec.url, retryNonce) {
     if (retryNonce == 0 && bitmap != null) return@LaunchedEffect
-    loadFailed = false
-    val loaded = IllustrationCache.load(
-      context = context,
-      url = spec.url,
-      forceRefresh = retryNonce > 0,
-    )
-    if (loaded != null) {
-      bitmap = loaded
-    } else {
-      loadFailed = true
+    errorMessage = null
+    when (
+      val res = IllustrationCache.loadResult(
+        context = context,
+        url = spec.url,
+        forceRefresh = retryNonce > 0,
+      )
+    ) {
+      is IllustrationLoadResult.Success -> {
+        bitmap = res.bitmap
+      }
+      is IllustrationLoadResult.Failure -> {
+        errorMessage = res.reasonRu
+      }
     }
   }
 
@@ -3223,10 +3229,7 @@ private fun ChapterIllustration(
     when {
       img != null -> {
         val ratio = (img.width.toFloat() / img.height.coerceAtLeast(1).toFloat()).coerceIn(0.4f, 2.5f)
-        Image(
-          bitmap = img,
-          contentDescription = spec.alt.ifBlank { "Иллюстрация. Нажмите, чтобы увеличить" },
-          contentScale = ContentScale.FillWidth,
+        Box(
           modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(ratio)
@@ -3234,22 +3237,62 @@ private fun ChapterIllustration(
               onClickLabel = "Открыть иллюстрацию на весь экран",
               onClick = { onOpenLightbox(img) },
             ),
-        )
+        ) {
+          Image(
+            bitmap = img,
+            contentDescription = spec.alt.ifBlank { "Иллюстрация. Нажмите, чтобы увеличить" },
+            contentScale = ContentScale.FillWidth,
+            modifier = Modifier.fillMaxSize(),
+          )
+          Surface(
+            color = Color.Black.copy(alpha = 0.62f),
+            shape = CircleShape,
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+            modifier = Modifier
+              .align(Alignment.BottomEnd)
+              .padding(10.dp),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+              Icon(
+                imageVector = KasaneruIcons.ZoomIn,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.92f),
+                modifier = Modifier.size(14.dp),
+              )
+              Text(
+                text = "Увеличить",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.92f),
+              )
+            }
+          }
+        }
       }
-      loadFailed -> {
+      errorMessage != null -> {
         Column(
           modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 20.dp, horizontal = 16.dp),
           horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
           Text(
-            text = "Не удалось загрузить иллюстрацию",
+            text = errorMessage ?: "Не удалось загрузить иллюстрацию",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
           )
           TextButton(onClick = { retryNonce += 1 }) {
+            Icon(
+              imageVector = KasaneruIcons.Refresh,
+              contentDescription = null,
+              modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
             Text("Повторить")
           }
         }
@@ -3281,25 +3324,108 @@ private fun IllustrationLightboxDialog(
   image: ImageBitmap,
   onDismiss: () -> Unit,
 ) {
-  var scale by remember { mutableFloatStateOf(1f) }
-  var offset by remember { mutableStateOf(Offset.Zero) }
+  val context = LocalContext.current
+  val reducedMotion = LocalReducedMotion.current
+  val scope = rememberCoroutineScope()
+  val scaleAnim = remember { Animatable(1f) }
+  val offsetXAnim = remember { Animatable(0f) }
+  val offsetYAnim = remember { Animatable(0f) }
+  var containerSize by remember { mutableStateOf(IntSize.Zero) }
+  var controlsVisible by remember { mutableStateOf(true) }
+
+  val minScale = 1f
+  val maxScale = 5f
+  val doubleTapScale = 2.75f
+
+  fun clampOffset(targetScale: Float, rawX: Float, rawY: Float): Offset {
+    if (targetScale <= 1.01f || containerSize.width <= 0 || containerSize.height <= 0) {
+      return Offset.Zero
+    }
+    val cw = containerSize.width.toFloat()
+    val ch = containerSize.height.toFloat()
+    val imgRatio = image.width.toFloat() / image.height.coerceAtLeast(1).toFloat()
+    val containerRatio = cw / ch
+    val fittedW: Float
+    val fittedH: Float
+    if (imgRatio > containerRatio) {
+      fittedW = cw
+      fittedH = cw / imgRatio
+    } else {
+      fittedH = ch
+      fittedW = ch * imgRatio
+    }
+    val maxX = ((fittedW * targetScale - cw) / 2f).coerceAtLeast(0f)
+    val maxY = ((fittedH * targetScale - ch) / 2f).coerceAtLeast(0f)
+    return Offset(
+      x = rawX.coerceIn(-maxX, maxX),
+      y = rawY.coerceIn(-maxY, maxY),
+    )
+  }
+
+  val zoomAnimSpec = KasaneruMotion.fastSpatial<Float>(reducedMotion)
+  fun animateToTransform(targetScale: Float, targetOffset: Offset) {
+    val clampedScale = targetScale.coerceIn(minScale, maxScale)
+    val clamped = clampOffset(clampedScale, targetOffset.x, targetOffset.y)
+    scope.launch { scaleAnim.animateTo(clampedScale, zoomAnimSpec) }
+    scope.launch { offsetXAnim.animateTo(clamped.x, zoomAnimSpec) }
+    scope.launch { offsetYAnim.animateTo(clamped.y, zoomAnimSpec) }
+  }
+
+  val pctInt by remember {
+    derivedStateOf { (scaleAnim.value * 100f).roundToInt().coerceIn(100, 500) }
+  }
+  val isZoomed by remember {
+    derivedStateOf { scaleAnim.value > 1.04f }
+  }
 
   Dialog(
     onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false),
+    properties = DialogProperties(
+      usePlatformDefaultWidth = false,
+      decorFitsSystemWindows = false,
+    ),
   ) {
     Box(
       modifier = Modifier
         .fillMaxSize()
-        .background(Color.Black.copy(alpha = 0.94f))
-        .pointerInput(Unit) {
-          detectTransformGestures { _, pan, zoom, _ ->
-            val newScale = (scale * zoom).coerceIn(1f, 4f)
-            scale = newScale
-            offset = if (newScale > 1.01f) {
-              offset + pan
-            } else {
-              Offset.Zero
+        .background(Color.Black.copy(alpha = 0.96f))
+        .onSizeChanged { containerSize = it }
+        .pointerInput(image) {
+          detectTapGestures(
+            onTap = { controlsVisible = !controlsVisible },
+            onDoubleTap = { tapOffset ->
+              if (scaleAnim.value > 1.15f) {
+                animateToTransform(1f, Offset.Zero)
+              } else {
+                val cx = containerSize.width / 2f
+                val cy = containerSize.height / 2f
+                val ox = tapOffset.x - cx
+                val oy = tapOffset.y - cy
+                val nextOffset = Offset(
+                  x = -ox * (doubleTapScale - 1f),
+                  y = -oy * (doubleTapScale - 1f),
+                )
+                animateToTransform(doubleTapScale, nextOffset)
+              }
+            },
+          )
+        }
+        .pointerInput(image) {
+          detectTransformGestures { centroid, pan, zoom, _ ->
+            val oldScale = scaleAnim.value
+            val newScale = (oldScale * zoom).coerceIn(minScale, maxScale)
+            val cx = containerSize.width / 2f
+            val cy = containerSize.height / 2f
+            val ratio = newScale / oldScale.coerceAtLeast(0.01f)
+            val ox = centroid.x - cx
+            val oy = centroid.y - cy
+            val rawX = ox - (ox - offsetXAnim.value) * ratio + pan.x
+            val rawY = oy - (oy - offsetYAnim.value) * ratio + pan.y
+            val clamped = clampOffset(newScale, rawX, rawY)
+            scope.launch {
+              scaleAnim.snapTo(newScale)
+              offsetXAnim.snapTo(clamped.x)
+              offsetYAnim.snapTo(clamped.y)
             }
           }
         },
@@ -3312,41 +3438,183 @@ private fun IllustrationLightboxDialog(
           .fillMaxSize()
           .align(Alignment.Center)
           .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-            translationX = offset.x
-            translationY = offset.y
+            scaleX = scaleAnim.value
+            scaleY = scaleAnim.value
+            translationX = offsetXAnim.value
+            translationY = offsetYAnim.value
           },
       )
-      IconButton(
-        onClick = onDismiss,
+
+      val hudFadeSpec = KasaneruMotion.fastEffects<Float>(reducedMotion)
+
+      // Top bar: zoom controls + open original + close
+      AnimatedVisibility(
+        visible = controlsVisible,
+        enter = fadeIn(animationSpec = hudFadeSpec),
+        exit = fadeOut(animationSpec = hudFadeSpec),
         modifier = Modifier
-          .align(Alignment.TopEnd)
-          .windowInsetsPadding(WindowInsets.statusBars)
-          .padding(12.dp),
+          .align(Alignment.TopCenter)
+          .fillMaxWidth(),
       ) {
-        Icon(
-          imageVector = KasaneruIcons.Close,
-          contentDescription = "Закрыть просмотр иллюстрации",
-          tint = Color.White,
-        )
-      }
-      if (spec.alt.isNotBlank()) {
-        Surface(
-          color = Color.Black.copy(alpha = 0.65f),
-          shape = MaterialTheme.shapes.medium,
+        Row(
           modifier = Modifier
-            .align(Alignment.BottomCenter)
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .fillMaxWidth()
+            .background(
+              Brush.verticalGradient(
+                listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent),
+              ),
+            )
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
         ) {
-          Text(
-            text = spec.alt,
-            style = MaterialTheme.typography.bodySmall,
-            color = Color.White,
-            textAlign = TextAlign.Center,
+          Surface(
+            color = Color.Black.copy(alpha = 0.62f),
+            shape = CircleShape,
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              modifier = Modifier.padding(horizontal = 4.dp),
+            ) {
+              IconButton(
+                onClick = {
+                  val target = (scaleAnim.value / 1.5f).coerceAtLeast(minScale)
+                  val ratio = target / scaleAnim.value.coerceAtLeast(0.01f)
+                  animateToTransform(
+                    target,
+                    Offset(offsetXAnim.value * ratio, offsetYAnim.value * ratio),
+                  )
+                },
+                enabled = isZoomed,
+                modifier = Modifier.size(38.dp),
+              ) {
+                Icon(
+                  imageVector = KasaneruIcons.Remove,
+                  contentDescription = "Уменьшить",
+                  tint = if (isZoomed) Color.White else Color.White.copy(alpha = 0.35f),
+                  modifier = Modifier.size(18.dp),
+                )
+              }
+              TextButton(
+                onClick = { animateToTransform(1f, Offset.Zero) },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                modifier = Modifier.height(36.dp),
+              ) {
+                Text(
+                  text = "$pctInt%",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = Color.White,
+                )
+              }
+              IconButton(
+                onClick = {
+                  val target = (scaleAnim.value * 1.5f).coerceAtMost(maxScale)
+                  val ratio = target / scaleAnim.value.coerceAtLeast(0.01f)
+                  animateToTransform(
+                    target,
+                    Offset(offsetXAnim.value * ratio, offsetYAnim.value * ratio),
+                  )
+                },
+                enabled = scaleAnim.value < maxScale - 0.05f,
+                modifier = Modifier.size(38.dp),
+              ) {
+                Icon(
+                  imageVector = KasaneruIcons.Add,
+                  contentDescription = "Увеличить",
+                  tint = if (scaleAnim.value < maxScale - 0.05f) Color.White else Color.White.copy(alpha = 0.35f),
+                  modifier = Modifier.size(18.dp),
+                )
+              }
+            }
+          }
+
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Surface(
+              color = Color.Black.copy(alpha = 0.62f),
+              shape = CircleShape,
+              border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+            ) {
+              IconButton(
+                onClick = {
+                  runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(spec.url)))
+                  }
+                },
+                modifier = Modifier.size(40.dp),
+              ) {
+                Icon(
+                  imageVector = KasaneruIcons.OpenInBrowser,
+                  contentDescription = "Открыть оригинал в браузере",
+                  tint = Color.White,
+                  modifier = Modifier.size(19.dp),
+                )
+              }
+            }
+            Surface(
+              color = Color.Black.copy(alpha = 0.62f),
+              shape = CircleShape,
+              border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+            ) {
+              IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(40.dp),
+              ) {
+                Icon(
+                  imageVector = KasaneruIcons.Close,
+                  contentDescription = "Закрыть просмотр иллюстрации",
+                  tint = Color.White,
+                  modifier = Modifier.size(20.dp),
+                )
+              }
+            }
+          }
+        }
+      }
+
+      // Bottom caption & gesture hint
+      AnimatedVisibility(
+        visible = controlsVisible,
+        enter = fadeIn(animationSpec = hudFadeSpec),
+        exit = fadeOut(animationSpec = hudFadeSpec),
+        modifier = Modifier
+          .align(Alignment.BottomCenter)
+          .navigationBarsPadding()
+          .padding(horizontal = 20.dp, vertical = 16.dp),
+      ) {
+        Surface(
+          color = Color.Black.copy(alpha = 0.68f),
+          shape = MaterialTheme.shapes.medium,
+          border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        ) {
+          Column(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-          )
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            if (spec.alt.isNotBlank()) {
+              Text(
+                text = spec.alt,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White,
+                textAlign = TextAlign.Center,
+              )
+            }
+            Text(
+              text = if (isZoomed) {
+                "Двойное нажатие — сбросить масштаб"
+              } else {
+                "Двойное нажатие или сведение пальцев — масштаб"
+              },
+              style = MaterialTheme.typography.labelSmall,
+              color = Color.White.copy(alpha = 0.68f),
+              textAlign = TextAlign.Center,
+            )
+          }
         }
       }
     }
