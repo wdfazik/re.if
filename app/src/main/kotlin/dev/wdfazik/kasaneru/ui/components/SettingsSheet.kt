@@ -56,6 +56,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -1052,6 +1053,9 @@ private fun LabeledSlider(
     }
     Slider(
       state = sliderState,
+      colors = SliderDefaults.colors(
+        inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+      ),
       onValueChange = { next ->
         isDragging = true
         sliderState.value = next

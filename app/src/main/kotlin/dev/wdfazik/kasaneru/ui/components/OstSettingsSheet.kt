@@ -36,6 +36,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -51,6 +52,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -163,9 +166,15 @@ fun OstSettingsSheet(
       }
 
       // Now Playing Card
+      val isLightTheme = MaterialTheme.colorScheme.surface.luminance() >= 0.5f
+      val cardContainerColor = if (isLightTheme) {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+      } else {
+        MaterialTheme.colorScheme.surfaceContainer
+      }
       Surface(
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = cardContainerColor,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
       ) {
@@ -315,6 +324,9 @@ fun OstSettingsSheet(
           },
           valueRange = 0f..1f,
           enabled = ostPrefs.enabled,
+          colors = SliderDefaults.colors(
+            inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+          ),
           modifier = Modifier.fillMaxWidth(),
         )
       }
@@ -370,7 +382,7 @@ fun OstSettingsSheet(
       val tracks = ostState.catalog.tracks
       Surface(
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = cardContainerColor,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
       ) {
@@ -520,9 +532,9 @@ private fun OstTrackRow(
   Surface(
     shape = MaterialTheme.shapes.medium,
     color = if (isActive) {
-      MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+      MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
     } else {
-      MaterialTheme.colorScheme.surfaceContainer
+      Color.Transparent
     },
     modifier = Modifier
       .fillMaxWidth()
@@ -597,6 +609,9 @@ private fun OstSeekSection(
         onSeekTo((dragFraction * durationMs).toLong())
       },
       enabled = enabled,
+      colors = SliderDefaults.colors(
+        inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+      ),
       modifier = Modifier.fillMaxWidth(),
     )
     Row(

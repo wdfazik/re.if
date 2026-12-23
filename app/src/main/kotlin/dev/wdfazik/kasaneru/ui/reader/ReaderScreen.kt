@@ -103,6 +103,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -2563,6 +2564,9 @@ private fun ChapterScrubberDock(
           ) {
             Slider(
               state = sliderState,
+              colors = SliderDefaults.colors(
+                inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+              ),
               onValueChange = { v ->
                 if (!dragging) {
                   dragging = true
