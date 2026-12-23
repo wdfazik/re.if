@@ -35,9 +35,9 @@ import kotlin.math.roundToInt
  * - Caches image aspect ratios so evicted images reserve exact layout height without scroll jumps.
  */
 object IllustrationCache {
-  private const val MAX_DIM_PX = 2048
-  private const val MAX_DISK_BYTES = 30L * 1024L * 1024L
-  private const val MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024
+  private const val MAX_DIM_PX = 2560
+  private const val MAX_DISK_BYTES = 160L * 1024L * 1024L
+  private const val MAX_DOWNLOAD_BYTES = 64L * 1024L * 1024L
 
   private val maxMemoryKb: Int = run {
     val heapEighthKb = (Runtime.getRuntime().maxMemory() / 8L / 1024L).toInt()
@@ -89,10 +89,8 @@ object IllustrationCache {
         if (hasDiskCache) {
           runCatching { cacheFile.setLastModified(System.currentTimeMillis()) }
         } else {
-          val downloaded = downloadBytes(url) ?: return@withContext null
-          if (downloaded.isEmpty()) return@withContext null
-          writeAtomically(cacheFile, downloaded)
-          trimDiskCache(cacheDir)
+          if (!downloadToFileAtomically(url, cacheFile)) return@withContext null
+          trimDiskCache(cacheDir, keepFile = cacheFile)
         }
 
         currentCoroutineContext().ensureActive()
@@ -132,12 +130,15 @@ object IllustrationCache {
     return String(hex)
   }
 
-  private suspend fun downloadBytes(url: String): ByteArray? {
+  private suspend fun downloadToFileAtomically(url: String, target: File): Boolean {
+    val parent = target.parentFile ?: return false
+    parent.mkdirs()
+    val tmp = runCatching { File.createTempFile(target.name, ".tmp", parent) }.getOrNull() ?: return false
     val conn = (URL(url).openConnection() as HttpURLConnection).apply {
       requestMethod = "GET"
       instanceFollowRedirects = true
-      connectTimeout = 10_000
-      readTimeout = 20_000
+      connectTimeout = 15_000
+      readTimeout = 60_000
       setRequestProperty("Accept", "image/webp,image/*,*/*")
       setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) ReIFAndroid/1.0")
     }
@@ -148,39 +149,25 @@ object IllustrationCache {
     }
     return try {
       currentCoroutineContext().ensureActive()
-      if (conn.responseCode !in 200..299) return null
+      if (conn.responseCode !in 200..299) return false
       val declaredLen = conn.contentLengthLong
-      if (declaredLen > MAX_DOWNLOAD_BYTES) return null
+      if (declaredLen > MAX_DOWNLOAD_BYTES) return false
+      var total = 0L
       conn.inputStream.use { stream ->
-        val out = java.io.ByteArrayOutputStream()
-        val buf = ByteArray(16 * 1024)
-        var total = 0
-        while (true) {
-          currentCoroutineContext().ensureActive()
-          val n = stream.read(buf)
-          if (n <= 0) break
-          total += n
-          if (total > MAX_DOWNLOAD_BYTES) return null
-          out.write(buf, 0, n)
+        tmp.outputStream().use { out ->
+          val buf = ByteArray(32 * 1024)
+          while (true) {
+            currentCoroutineContext().ensureActive()
+            val n = stream.read(buf)
+            if (n <= 0) break
+            total += n
+            if (total > MAX_DOWNLOAD_BYTES) return false
+            out.write(buf, 0, n)
+          }
+          out.flush()
         }
-        out.toByteArray()
       }
-    } catch (e: CancellationException) {
-      throw e
-    } catch (_: Exception) {
-      null
-    } finally {
-      cancelHandle.dispose()
-      conn.disconnect()
-    }
-  }
-
-  private fun writeAtomically(target: File, bytes: ByteArray) {
-    val parent = target.parentFile ?: return
-    parent.mkdirs()
-    val tmp = runCatching { File.createTempFile(target.name, ".tmp", parent) }.getOrNull() ?: return
-    try {
-      tmp.writeBytes(bytes)
+      if (total <= 0L) return false
       try {
         Files.move(
           tmp.toPath(),
@@ -195,19 +182,24 @@ object IllustrationCache {
           StandardCopyOption.REPLACE_EXISTING,
         )
       }
+      true
+    } catch (e: CancellationException) {
+      throw e
     } catch (_: Exception) {
-      // Ignore best-effort cache write failures
+      false
     } finally {
+      cancelHandle.dispose()
+      conn.disconnect()
       if (tmp.exists()) tmp.delete()
     }
   }
 
-  private fun trimDiskCache(cacheDir: File) {
+  private fun trimDiskCache(cacheDir: File, keepFile: File) {
     runCatching {
       val files = cacheDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") } ?: return
       var totalBytes = files.sumOf { it.length() }
       if (totalBytes <= MAX_DISK_BYTES) return
-      val oldestFirst = files.sortedBy { it.lastModified() }
+      val oldestFirst = files.filter { it.absolutePath != keepFile.absolutePath }.sortedBy { it.lastModified() }
       for (file in oldestFirst) {
         if (totalBytes <= MAX_DISK_BYTES * 8 / 10) break
         val len = file.length()
