@@ -102,6 +102,7 @@ import dev.wdfazik.kasaneru.data.PrefsStore
 import dev.wdfazik.kasaneru.data.ReaderFont
 import dev.wdfazik.kasaneru.data.ReaderPrefs
 import dev.wdfazik.kasaneru.data.ReaderTheme
+import dev.wdfazik.kasaneru.data.ReadingMode
 import dev.wdfazik.kasaneru.data.SepiaAccent
 import dev.wdfazik.kasaneru.ui.theme.KasaneruEmphasizedTypography
 import dev.wdfazik.kasaneru.ui.theme.KasaneruExtendedShapes
@@ -311,6 +312,25 @@ fun SettingsSheet(
           }
         }
 
+        // Section 1.5: Reading Mode (Свиток / Книга)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          SectionLabel("Режим чтения")
+          ConnectedButtonGroup(
+            items = ReadingMode.entries,
+            selectedItem = prefs.readingMode,
+            labelFor = { it.titleRu },
+            onSelect = { mode -> onUpdatePrefs { it.copy(readingMode = mode) } },
+          )
+          Text(
+            text = when (prefs.readingMode) {
+              ReadingMode.SCROLL -> "Сплошная вертикальная лента — текст плавно прокручивается вниз."
+              ReadingMode.BOOK -> "Страницы в книжных пропорциях с объёмным перелистыванием, обратной стороной листа, тенями и постоянным меню сверху."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+
         // Live two-paragraph preview right near typography controls
         val density = LocalDensity.current
         val animatedIndentFactor by animateFloatAsState(
@@ -474,24 +494,40 @@ fun SettingsSheet(
 
           SettingSwitchRow(
             title = "Листать кнопками громкости",
-            subtitle = "Прокрутка на экран вверх/вниз клавишами громкости",
+            subtitle = if (prefs.readingMode == ReadingMode.BOOK) {
+              "Перелистывание страниц назад и вперёд клавишами громкости"
+            } else {
+              "Прокрутка на экран вверх/вниз клавишами громкости"
+            },
             checked = prefs.volumeKeyPaging,
             onCheckedChange = { enabled -> onUpdatePrefs { it.copy(volumeKeyPaging = enabled) } },
           )
 
-          SettingSwitchRow(
-            title = "Листать касанием экрана",
-            subtitle = "Верхняя зона — назад, нижняя — вперёд, центр — панель",
-            checked = prefs.tapZonePaging,
-            onCheckedChange = { enabled -> onUpdatePrefs { it.copy(tapZonePaging = enabled) } },
-          )
+          AnimatedVisibility(
+            visible = prefs.readingMode == ReadingMode.SCROLL,
+            enter = androidx.compose.animation.expandVertically(
+              animationSpec = KasaneruMotion.defaultSpatial(reducedMotion),
+            ) + fadeIn(animationSpec = KasaneruMotion.defaultEffects(reducedMotion)),
+            exit = androidx.compose.animation.shrinkVertically(
+              animationSpec = KasaneruMotion.fastSpatial(reducedMotion),
+            ) + fadeOut(animationSpec = KasaneruMotion.fastEffects(reducedMotion)),
+          ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              SettingSwitchRow(
+                title = "Листать касанием экрана",
+                subtitle = "Верхняя зона — назад, нижняя — вперёд, центр — панель",
+                checked = prefs.tapZonePaging,
+                onCheckedChange = { enabled -> onUpdatePrefs { it.copy(tapZonePaging = enabled) } },
+              )
 
-          SettingSwitchRow(
-            title = "Полноэкранный режим",
-            subtitle = "Скрывать системную строку состояния при чтении",
-            checked = prefs.immersiveMode,
-            onCheckedChange = { enabled -> onUpdatePrefs { it.copy(immersiveMode = enabled) } },
-          )
+              SettingSwitchRow(
+                title = "Полноэкранный режим",
+                subtitle = "Скрывать системную строку состояния при чтении",
+                checked = prefs.immersiveMode,
+                onCheckedChange = { enabled -> onUpdatePrefs { it.copy(immersiveMode = enabled) } },
+              )
+            }
+          }
 
           SettingSwitchRow(
             title = "Не гасить экран при чтении",
@@ -744,6 +780,7 @@ fun SettingsSheet(
   if (showResetConfirm) {
     AlertDialog(
       onDismissRequest = { showResetConfirm = false },
+      containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
       title = {
         Text(
           text = "Сбросить стиль чтения?",
@@ -1054,7 +1091,7 @@ private fun LabeledSlider(
     Slider(
       state = sliderState,
       colors = SliderDefaults.colors(
-        inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+        inactiveTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
       ),
       onValueChange = { next ->
         isDragging = true

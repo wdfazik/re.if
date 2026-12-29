@@ -325,7 +325,7 @@ fun OstSettingsSheet(
           valueRange = 0f..1f,
           enabled = ostPrefs.enabled,
           colors = SliderDefaults.colors(
-            inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            inactiveTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
           ),
           modifier = Modifier.fillMaxWidth(),
         )
@@ -610,7 +610,7 @@ private fun OstSeekSection(
       },
       enabled = enabled,
       colors = SliderDefaults.colors(
-        inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+        inactiveTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
       ),
       modifier = Modifier.fillMaxWidth(),
     )

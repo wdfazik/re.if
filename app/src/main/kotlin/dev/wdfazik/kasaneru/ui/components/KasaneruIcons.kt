@@ -816,4 +816,47 @@ object KasaneruIcons {
     verticalLineTo(4f)
     close()
   }
+
+  val ViewStream: ImageVector = vector("ViewStream") {
+    moveTo(4f, 6f)
+    curveToRelative(0f, -1.1f, 0.9f, -2f, 2f, -2f)
+    horizontalLineToRelative(12f)
+    curveToRelative(1.1f, 0f, 2f, 0.9f, 2f, 2f)
+    verticalLineToRelative(4f)
+    curveToRelative(0f, 1.1f, -0.9f, 2f, -2f, 2f)
+    horizontalLineTo(6f)
+    curveToRelative(-1.1f, 0f, -2f, -0.9f, -2f, -2f)
+    verticalLineTo(6f)
+    close()
+    moveTo(4f, 15f)
+    curveToRelative(0f, -1.1f, 0.9f, -2f, 2f, -2f)
+    horizontalLineToRelative(12f)
+    curveToRelative(1.1f, 0f, 2f, 0.9f, 2f, 2f)
+    verticalLineToRelative(3f)
+    curveToRelative(0f, 1.1f, -0.9f, 2f, -2f, 2f)
+    horizontalLineTo(6f)
+    curveToRelative(-1.1f, 0f, -2f, -0.9f, -2f, -2f)
+    verticalLineToRelative(-3f)
+    close()
+  }
+
+  val ChevronLeft: ImageVector = vector("ChevronLeft", autoMirror = true) {
+    moveTo(15.41f, 7.41f)
+    lineTo(14f, 6f)
+    lineToRelative(-6f, 6f)
+    lineToRelative(6f, 6f)
+    lineToRelative(1.41f, -1.41f)
+    lineTo(10.83f, 12f)
+    close()
+  }
+
+  val ChevronRight: ImageVector = vector("ChevronRight", autoMirror = true) {
+    moveTo(10f, 6f)
+    lineTo(8.59f, 7.41f)
+    lineTo(13.17f, 12f)
+    lineToRelative(-4.58f, 4.59f)
+    lineTo(10f, 18f)
+    lineToRelative(6f, -6f)
+    close()
+  }
 }

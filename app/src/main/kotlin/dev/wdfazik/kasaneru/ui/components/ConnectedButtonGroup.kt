@@ -52,11 +52,11 @@ fun <T> ConnectedButtonGroup(
   labelFor: (T) -> String,
   onSelect: (T) -> Unit,
   modifier: Modifier = Modifier,
-  selectedContainerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
-  selectedContentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
+  selectedContainerColor: Color = MaterialTheme.colorScheme.primaryContainer,
+  selectedContentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
   unselectedContainerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
   unselectedContentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-  unselectedBorderColor: Color? = null,
+  unselectedBorderColor: Color? = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
   showSelectedCheckmark: Boolean = true,
 ) {
   val reducedMotion = LocalReducedMotion.current

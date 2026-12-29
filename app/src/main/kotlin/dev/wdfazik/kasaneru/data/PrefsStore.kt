@@ -58,6 +58,7 @@ class PrefsStore internal constructor(
     val ACTIVE_ROUTE = stringPreferencesKey("active_route")
     val THEME = stringPreferencesKey("theme")
     val SEPIA_ACCENT = stringPreferencesKey("sepia_accent")
+    val READING_MODE = stringPreferencesKey("reading_mode")
     val FONT = stringPreferencesKey("font")
     val FONT_SIZE = floatPreferencesKey("font_size")
     val LINE_HEIGHT = floatPreferencesKey("line_height")
@@ -117,6 +118,8 @@ class PrefsStore internal constructor(
       ?: ReaderTheme.NIGHT,
     sepiaAccent = p[Keys.SEPIA_ACCENT]?.let { runCatching { SepiaAccent.valueOf(it) }.getOrNull() }
       ?: SepiaAccent.ROUTE,
+    readingMode = p[Keys.READING_MODE]?.let { runCatching { ReadingMode.valueOf(it) }.getOrNull() }
+      ?: ReadingMode.SCROLL,
     font = p[Keys.FONT]?.let { runCatching { ReaderFont.valueOf(it) }.getOrNull() }
       ?: ReaderFont.SERIF,
     fontSizeSp = p[Keys.FONT_SIZE] ?: 19f,
@@ -141,6 +144,7 @@ class PrefsStore internal constructor(
     p[Keys.ACTIVE_ROUTE] = next.activeRoute.id
     p[Keys.THEME] = next.theme.name
     p[Keys.SEPIA_ACCENT] = next.sepiaAccent.name
+    p[Keys.READING_MODE] = next.readingMode.name
     p[Keys.FONT] = next.font.name
     p[Keys.FONT_SIZE] = next.fontSizeSp.coerceIn(14f, 28f)
     p[Keys.LINE_HEIGHT] = next.lineHeightMultiplier.coerceIn(1.35f, 2.2f)
@@ -278,6 +282,7 @@ class PrefsStore internal constructor(
     updatePrefs { current ->
       ReaderPrefs(
         activeRoute = current.activeRoute,
+        readingMode = current.readingMode,
         notifyNewChapters = current.notifyNewChapters,
         baseUrl = current.baseUrl,
         prideBaseUrl = current.prideBaseUrl,

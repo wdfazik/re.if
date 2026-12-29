@@ -305,6 +305,9 @@ fun MainNavigation(
           onRemoveBookmark = viewModel::removeBookmark,
           onRestoreBookmark = viewModel::restoreBookmark,
           onQuickCycleTheme = viewModel::quickCycleTheme,
+          onSetReadingMode = { mode ->
+            viewModel.updatePrefs { it.copy(readingMode = mode) }
+          },
           onUpdateAutoScrollSpeed = { speed ->
             viewModel.updatePrefs { it.copy(autoScrollSpeedPxPerSec = speed) }
           },

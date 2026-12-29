@@ -445,10 +445,11 @@ fun HomeScreen(
       // Subtle top fade behind floating M3 header pills (cached per surfaceColor)
       val topScrimBrush = remember(surfaceColor) {
         Brush.verticalGradient(
-          colors = listOf(
-            surfaceColor.copy(alpha = 0.80f),
-            surfaceColor.copy(alpha = 0.36f),
-            Color.Transparent,
+          colorStops = arrayOf(
+            0.00f to surfaceColor.copy(alpha = 0.94f),
+            0.42f to surfaceColor.copy(alpha = 0.68f),
+            0.78f to surfaceColor.copy(alpha = 0.24f),
+            1.00f to Color.Transparent,
           ),
         )
       }
@@ -473,13 +474,14 @@ fun HomeScreen(
           .onSizeChanged { if (topHeaderHeightPx != it.height) topHeaderHeightPx = it.height },
       )
 
-      // Subtle bottom fade behind floating M3 bottom dock / search bar (lifts smoothly with IME)
+      // Subtle bottom fade behind floating M3 bottom dock / search bar extending all the way to the bottom edge
       val bottomScrimBrush = remember(surfaceColor) {
         Brush.verticalGradient(
-          colors = listOf(
-            Color.Transparent,
-            surfaceColor.copy(alpha = 0.42f),
-            surfaceColor.copy(alpha = 0.84f),
+          colorStops = arrayOf(
+            0.00f to Color.Transparent,
+            0.30f to surfaceColor.copy(alpha = 0.45f),
+            0.70f to surfaceColor.copy(alpha = 0.86f),
+            1.00f to surfaceColor.copy(alpha = 0.96f),
           ),
         )
       }
@@ -487,8 +489,7 @@ fun HomeScreen(
         modifier = Modifier
           .align(Alignment.BottomCenter)
           .fillMaxWidth()
-          .windowInsetsPadding(bottomSystemInsets)
-          .height(dockContentHeightDp + 14.dp)
+          .height(measuredBottomInset + 18.dp)
           .background(bottomScrimBrush),
       )
 
@@ -524,8 +525,9 @@ fun HomeScreen(
         AnimatedContent(
           targetState = searchActive,
           transitionSpec = {
-            (fadeIn(animationSpec = fastFadeSpec) + scaleIn(animationSpec = fastScaleSpec, initialScale = 0.96f)) togetherWith
-              (fadeOut(animationSpec = fastFadeSpec) + scaleOut(animationSpec = fastScaleSpec, targetScale = 0.96f))
+            ((fadeIn(animationSpec = fastFadeSpec) + scaleIn(animationSpec = fastScaleSpec, initialScale = 0.96f)) togetherWith
+              (fadeOut(animationSpec = fastFadeSpec) + scaleOut(animationSpec = fastScaleSpec, targetScale = 0.96f)))
+              .using(SizeTransform(clip = false))
           },
           modifier = Modifier
             .fillMaxWidth()
@@ -838,6 +840,7 @@ private fun DownloadProgressGlassPill(
         CircularProgressIndicator(
           progress = { smoothProgressState.value.coerceIn(0f, 1f) },
           modifier = Modifier.size(16.dp),
+          trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
           strokeWidth = 2.dp,
         )
         Text(
@@ -2789,6 +2792,7 @@ private fun ContinueReadingCard(
         val pctInt = (progressPct * 100).roundToInt()
         LinearWavyProgressIndicator(
           progress = { smoothProgress.coerceIn(0f, 1f) },
+          trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
           amplitude = { if (reducedMotion) 0f else 1f },
           wavelength = WavyProgressIndicatorDefaults.LinearDeterminateWavelength,
           waveSpeed = if (reducedMotion) 0.dp else WavyProgressIndicatorDefaults.LinearDeterminateWavelength,
@@ -3064,7 +3068,7 @@ private fun ChapterListRow(
             .height(3.dp)
             .clip(MaterialTheme.shapes.extraSmall)
             .clearAndSetSemantics {},
-          trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+          trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
           strokeCap = StrokeCap.Round,
           gapSize = 0.dp,
           drawStopIndicator = {},

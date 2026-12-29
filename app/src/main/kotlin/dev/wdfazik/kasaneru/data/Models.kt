@@ -223,6 +223,12 @@ enum class ReaderFont(val titleRu: String) {
   SANS("Без засечек"),
 }
 
+@Serializable
+enum class ReadingMode(val titleRu: String) {
+  SCROLL("Свиток"),
+  BOOK("Книга"),
+}
+
 enum class HomeFilter(val titleRu: String) {
   ALL("Все"),
   UNREAD("Непрочитанные"),
@@ -235,6 +241,7 @@ data class ReaderPrefs(
   val activeRoute: IfRoute = IfRoute.GREED,
   val theme: ReaderTheme = ReaderTheme.NIGHT,
   val sepiaAccent: SepiaAccent = SepiaAccent.ROUTE,
+  val readingMode: ReadingMode = ReadingMode.SCROLL,
   val font: ReaderFont = ReaderFont.SERIF,
   val fontSizeSp: Float = 19f,
   val lineHeightMultiplier: Float = 1.60f,

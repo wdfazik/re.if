@@ -214,6 +214,7 @@ import dev.wdfazik.kasaneru.data.IllustrationCache
 import dev.wdfazik.kasaneru.data.IllustrationLoadResult
 import dev.wdfazik.kasaneru.data.ParagraphBookmark
 import dev.wdfazik.kasaneru.data.ReaderPrefs
+import dev.wdfazik.kasaneru.data.ReadingMode
 import dev.wdfazik.kasaneru.data.TitleEchoVariant
 import dev.wdfazik.kasaneru.data.computeChapterNumbers
 import dev.wdfazik.kasaneru.data.countWords
@@ -266,35 +267,6 @@ private enum class ReaderBodyState {
   LOADING,
   ERROR,
   READY,
-}
-
-private enum class ReaderItemType {
-  SCENE_BREAK,
-  SECTION_NUMBER,
-  ENDING_MARKER,
-  IMAGE,
-  PROSE,
-}
-
-@Immutable
-private data class ChapterSectionMarker(
-  val label: String,
-  val itemIndex: Int,
-)
-
-@Immutable
-private data class ClassifiedParagraph(
-  val raw: String,
-  val plainText: String,
-  val baseFormatted: AnnotatedString,
-  val itemType: ReaderItemType,
-  val image: ChapterImageSpec?,
-  val sectionNumber: String,
-  val isDialogue: Boolean,
-) {
-  val isSceneBreak: Boolean get() = itemType == ReaderItemType.SCENE_BREAK
-  val isSectionNumber: Boolean get() = itemType == ReaderItemType.SECTION_NUMBER
-  val isEndingMarker: Boolean get() = itemType == ReaderItemType.ENDING_MARKER
 }
 
 private fun shareQuote(context: Context, route: IfRoute, quote: String, chapterTitle: String) {
@@ -399,7 +371,7 @@ private fun BottomReadingStatusBar(
         .height(2.5.dp)
         .clearAndSetSemantics {},
       color = MaterialTheme.colorScheme.primary,
-      trackColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f),
+      trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
       strokeCap = StrokeCap.Butt,
       gapSize = 0.dp,
       drawStopIndicator = {},
@@ -444,6 +416,7 @@ fun ReaderScreen(
   onRemoveBookmark: (chapterId: String, paragraphIndex: Int) -> Unit,
   onRestoreBookmark: (ParagraphBookmark) -> Unit,
   onQuickCycleTheme: () -> Unit = {},
+  onSetReadingMode: (ReadingMode) -> Unit = {},
   onUpdateAutoScrollSpeed: (Float) -> Unit = {},
   onBack: () -> Unit,
   onOpenChapter: (String) -> Unit,
@@ -468,7 +441,9 @@ fun ReaderScreen(
   val snackbarHostState = remember { SnackbarHostState() }
   val scope = rememberCoroutineScope()
 
+  val isBookMode = prefs.readingMode == ReadingMode.BOOK
   var chromeVisible by rememberSaveable(chapterId) { mutableStateOf(true) }
+  val effectiveChromeVisible = if (isBookMode) true else chromeVisible
   var restoredKey by rememberSaveable { mutableStateOf<String?>(null) }
   var explicitlyCompleted by remember(chapterId) { mutableStateOf(false) }
   var showBookmarksSheet by rememberSaveable { mutableStateOf(false) }
@@ -481,6 +456,14 @@ fun ReaderScreen(
   var quoteCardText by remember { mutableStateOf<String?>(null) }
   var autoScrollActive by remember(chapterId) { mutableStateOf(false) }
   var autoScrollPlaying by remember(chapterId) { mutableStateOf(false) }
+
+  // Book mode state (pages, current page, anchor paragraph for re-pagination & mode switches)
+  var bookPages by remember(chapterId) { mutableStateOf<List<BookPage>>(emptyList()) }
+  var bookPageIndex by rememberSaveable(chapterId) { mutableIntStateOf(0) }
+  var bookPreScrubPage by remember(chapterId) { mutableIntStateOf(-1) }
+  var bookAnchorParagraph by remember(chapterId) { mutableIntStateOf(-1) }
+  val bookCurlController = remember(chapterId) { BookCurlController() }
+  var previousReadingMode by remember(chapterId) { mutableStateOf(prefs.readingMode) }
 
   LaunchedEffect(scrubChannel, listState) {
     var lastScrolled = -1
@@ -539,9 +522,18 @@ fun ReaderScreen(
     }
   }
 
-  // Hands-free auto-scroll loop using frame-accurate delta scrolling
+  // Stop auto-scroll and keep top chrome visible whenever entering Book mode
+  LaunchedEffect(isBookMode) {
+    if (isBookMode) {
+      chromeVisible = true
+      autoScrollActive = false
+      autoScrollPlaying = false
+    }
+  }
+
+  // Hands-free auto-scroll loop using frame-accurate delta scrolling (Scroll mode only)
   val latestAutoScrollSpeed by rememberUpdatedState(prefs.autoScrollSpeedPxPerSec)
-  val autoScrollBlocked = isOverlayOpen || showBookmarksSheet || showTocSheet ||
+  val autoScrollBlocked = isBookMode || isOverlayOpen || showBookmarksSheet || showTocSheet ||
     selectedParagraphIndex != null || lightboxImage != null || quoteCardText != null
   LaunchedEffect(autoScrollActive, autoScrollPlaying, autoScrollBlocked) {
     if (!autoScrollActive || !autoScrollPlaying || autoScrollBlocked) return@LaunchedEffect
@@ -562,13 +554,13 @@ fun ReaderScreen(
     }
   }
 
-  // True immersive fullscreen mode when enabled and reader chrome is hidden
-  DisposableEffect(prefs.immersiveMode, chromeVisible) {
+  // True immersive fullscreen mode when enabled and reader chrome is hidden (Scroll mode only)
+  DisposableEffect(prefs.immersiveMode, effectiveChromeVisible, isBookMode) {
     val window = (view.context as? ComponentActivity)?.window
     val controller = window?.let { WindowCompat.getInsetsController(it, view) }
     if (controller != null) {
       controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-      if (prefs.immersiveMode && !chromeVisible) {
+      if (!isBookMode && prefs.immersiveMode && !effectiveChromeVisible) {
         controller.hide(WindowInsetsCompat.Type.systemBars())
       } else {
         controller.show(WindowInsetsCompat.Type.systemBars())
@@ -579,17 +571,21 @@ fun ReaderScreen(
     }
   }
 
-  val scrollByPage = remember(listState, reducedMotion, scope) {
+  val scrollByPage = remember(listState, reducedMotion, scope, isBookMode, bookCurlController) {
     { forward: Boolean ->
-      val viewportPx = (listState.layoutInfo.viewportEndOffset - listState.layoutInfo.viewportStartOffset)
-        .coerceAtLeast(300)
-      val delta = viewportPx * 0.84f * if (forward) 1f else -1f
-      chromeVisible = false
-      scope.launch {
-        listState.animateScrollBy(
-          value = delta,
-          animationSpec = if (reducedMotion) snap() else KasaneruMotion.standardDefaultSpatial(),
-        )
+      if (isBookMode) {
+        if (forward) bookCurlController.turnNext() else bookCurlController.turnPrev()
+      } else {
+        val viewportPx = (listState.layoutInfo.viewportEndOffset - listState.layoutInfo.viewportStartOffset)
+          .coerceAtLeast(300)
+        val delta = viewportPx * 0.84f * if (forward) 1f else -1f
+        chromeVisible = false
+        scope.launch {
+          listState.animateScrollBy(
+            value = delta,
+            animationSpec = if (reducedMotion) snap() else KasaneruMotion.standardDefaultSpatial(),
+          )
+        }
       }
     }
   }
@@ -681,16 +677,24 @@ fun ReaderScreen(
 
   // Notify OST manager of the current visible paragraph only when Greed OST is active
   val latestOnVisibleParagraphChanged by rememberUpdatedState(onVisibleParagraphChanged)
-  LaunchedEffect(chapterId, isReadyForChapter, listState, ostEnabled, prefs.activeRoute) {
+  LaunchedEffect(chapterId, isReadyForChapter, isBookMode, listState, ostEnabled, prefs.activeRoute) {
     if (!isReadyForChapter || !ostEnabled || prefs.activeRoute != IfRoute.GREED) return@LaunchedEffect
-    snapshotFlow {
-      val info = listState.layoutInfo
-      val triggerY = (info.viewportEndOffset - info.viewportStartOffset) * 0.35f
-      val visible = info.visibleItemsInfo
-      val picked = visible.lastOrNull { it.offset <= triggerY } ?: visible.firstOrNull()
-      ((picked?.index ?: 1) - 1).coerceAtLeast(0)
-    }.distinctUntilChanged().collect { paraIdx ->
-      latestOnVisibleParagraphChanged(chapterId, paraIdx)
+    if (isBookMode) {
+      snapshotFlow {
+        bookPages.getOrNull(bookPageIndex)?.firstParagraphIndex ?: 0
+      }.distinctUntilChanged().collect { paraIdx ->
+        latestOnVisibleParagraphChanged(chapterId, paraIdx)
+      }
+    } else {
+      snapshotFlow {
+        val info = listState.layoutInfo
+        val triggerY = (info.viewportEndOffset - info.viewportStartOffset) * 0.35f
+        val visible = info.visibleItemsInfo
+        val picked = visible.lastOrNull { it.offset <= triggerY } ?: visible.firstOrNull()
+        ((picked?.index ?: 1) - 1).coerceAtLeast(0)
+      }.distinctUntilChanged().collect { paraIdx ->
+        latestOnVisibleParagraphChanged(chapterId, paraIdx)
+      }
     }
   }
 
@@ -710,15 +714,23 @@ fun ReaderScreen(
     }
   }
 
-  val jumpToSearchMatch = remember(listState, totalParagraphs, reducedMotion, scope) {
+  val jumpToSearchMatch = remember(listState, totalParagraphs, reducedMotion, scope, isBookMode) {
     { paragraphIdx: Int ->
-      if (preScrubAnchor < 0) preScrubAnchor = listState.firstVisibleItemIndex
-      val targetItem = (paragraphIdx + 1).coerceIn(1, totalParagraphs.coerceAtLeast(1))
-      scope.launch {
-        if (reducedMotion) {
-          listState.scrollToItem(targetItem, 0)
-        } else {
-          listState.animateScrollToItem(targetItem, 0)
+      if (isBookMode) {
+        if (bookPreScrubPage < 0) bookPreScrubPage = bookPageIndex
+        bookAnchorParagraph = paragraphIdx
+        if (bookPages.isNotEmpty()) {
+          bookPageIndex = findPageForParagraph(bookPages, paragraphIdx)
+        }
+      } else {
+        if (preScrubAnchor < 0) preScrubAnchor = listState.firstVisibleItemIndex
+        val targetItem = (paragraphIdx + 1).coerceIn(1, totalParagraphs.coerceAtLeast(1))
+        scope.launch {
+          if (reducedMotion) {
+            listState.scrollToItem(targetItem, 0)
+          } else {
+            listState.animateScrollToItem(targetItem, 0)
+          }
         }
       }
     }
@@ -769,18 +781,46 @@ fun ReaderScreen(
       jumpToSearchMatch(searchMatchParagraphs.first())
     }
   }
-  LaunchedEffect(isReadyForChapter, sessionKey) {
-    if (isReadyForChapter && restoredKey != sessionKey) {
-      restoredKey = sessionKey
+  // Preserve exact paragraph position when switching between Scroll and Book modes mid-chapter
+  LaunchedEffect(prefs.readingMode, isReadyForChapter) {
+    if (!isReadyForChapter) return@LaunchedEffect
+    val prev = previousReadingMode
+    if (prev == prefs.readingMode) return@LaunchedEffect
+    previousReadingMode = prefs.readingMode
+    if (prefs.readingMode == ReadingMode.BOOK) {
+      val scrollPara = (listState.firstVisibleItemIndex - 1).coerceAtLeast(0)
+      bookAnchorParagraph = scrollPara
+      if (bookPages.isNotEmpty()) {
+        bookPageIndex = findPageForParagraph(bookPages, scrollPara)
+      }
+    } else {
+      val bookPara = bookPages.getOrNull(bookPageIndex)?.firstParagraphIndex
+        ?: bookAnchorParagraph.coerceAtLeast(0)
+      val targetItem = if (bookPageIndex == 0) 0 else (bookPara + 1).coerceIn(0, totalParagraphs)
+      listState.scrollToItem(targetItem, 0)
+    }
+  }
+
+  LaunchedEffect(isReadyForChapter, sessionKey, isBookMode, bookPages.isNotEmpty()) {
+    if (!isReadyForChapter || restoredKey == sessionKey) return@LaunchedEffect
+    if (isBookMode && bookPages.isEmpty()) return@LaunchedEffect
+
+    restoredKey = sessionKey
+    if (isBookMode) {
       if (jumpToParagraph >= 0) {
         val prior = state.initialProgress
-        if (prior != null && (prior.itemIndex > 0 || prior.pct > 0.02f)) {
-          preScrubAnchor = prior.itemIndex.coerceIn(0, totalParagraphs)
-        }
-        val targetItem = (jumpToParagraph + 1).coerceIn(1, totalParagraphs)
-        listState.scrollToItem(targetItem, 0)
-        if (!touchExplorationEnabled) chromeVisible = false
-        if (prior != null && prior.itemIndex > 0) {
+        val priorPage = if (prior != null && (prior.itemIndex > 0 || prior.pct > 0.02f)) {
+          val p = if (prior.itemIndex > 0) {
+            findPageForParagraph(bookPages, (prior.itemIndex - 1).coerceAtLeast(0))
+          } else {
+            (prior.pct * (bookPages.size - 1).coerceAtLeast(0)).roundToInt().coerceIn(0, bookPages.lastIndex)
+          }
+          bookPreScrubPage = p
+          p
+        } else -1
+        bookAnchorParagraph = jumpToParagraph
+        bookPageIndex = findPageForParagraph(bookPages, jumpToParagraph)
+        if (prior != null && priorPage >= 0) {
           val pctInt = (prior.pct * 100).roundToInt().coerceIn(1, 100)
           val result = snackbarHostState.showSnackbar(
             message = "Перешли к закладке",
@@ -788,25 +828,30 @@ fun ReaderScreen(
             duration = SnackbarDuration.Short,
           )
           if (result == SnackbarResult.ActionPerformed) {
-            listState.scrollToItem(prior.itemIndex.coerceIn(0, totalParagraphs), prior.itemOffset.coerceAtLeast(0))
+            bookPageIndex = priorPage
+            bookAnchorParagraph = bookPages.getOrNull(priorPage)?.firstParagraphIndex ?: 0
             progressSaveUnlocked = true
           }
         }
       } else if (initialSearchQuery.isNotBlank() && searchMatchParagraphs.isNotEmpty()) {
         val prior = state.initialProgress
         if (prior != null && (prior.itemIndex > 0 || prior.pct > 0.02f)) {
-          preScrubAnchor = prior.itemIndex.coerceIn(0, totalParagraphs)
+          bookPreScrubPage = findPageForParagraph(bookPages, (prior.itemIndex - 1).coerceAtLeast(0))
         }
         activeMatchIndex = 0
-        val targetItem = (searchMatchParagraphs.first() + 1).coerceIn(1, totalParagraphs)
-        listState.scrollToItem(targetItem, 0)
-        chromeVisible = true
+        val targetPara = searchMatchParagraphs.first()
+        bookAnchorParagraph = targetPara
+        bookPageIndex = findPageForParagraph(bookPages, targetPara)
       } else {
         val saved = state.initialProgress
-        if (saved != null && saved.pct < 0.98f && (saved.itemIndex > 0 || saved.itemOffset > 0)) {
-          val targetIndex = saved.itemIndex.coerceIn(0, totalParagraphs)
-          listState.scrollToItem(targetIndex, saved.itemOffset.coerceAtLeast(0))
-          if (!touchExplorationEnabled) chromeVisible = false
+        if (saved != null && saved.pct < 0.98f && (saved.itemIndex > 0 || saved.pct > 0.02f)) {
+          val targetPage = if (saved.itemIndex > 0) {
+            findPageForParagraph(bookPages, (saved.itemIndex - 1).coerceAtLeast(0))
+          } else {
+            (saved.pct * (bookPages.size - 1).coerceAtLeast(0)).roundToInt().coerceIn(0, bookPages.lastIndex)
+          }
+          bookPageIndex = targetPage
+          bookAnchorParagraph = bookPages.getOrNull(targetPage)?.firstParagraphIndex ?: 0
           val pctInt = (saved.pct * 100).roundToInt().coerceAtLeast(1)
           val result = snackbarHostState.showSnackbar(
             message = "Продолжаем с $pctInt%",
@@ -815,26 +860,89 @@ fun ReaderScreen(
           )
           if (result == SnackbarResult.ActionPerformed) {
             onResetProgress(chapterId)
-            listState.scrollToItem(0, 0)
+            bookPageIndex = 0
+            bookAnchorParagraph = 0
           }
         } else {
+          bookPageIndex = 0
+          bookAnchorParagraph = 0
+        }
+      }
+      return@LaunchedEffect
+    }
+
+    if (jumpToParagraph >= 0) {
+      val prior = state.initialProgress
+      if (prior != null && (prior.itemIndex > 0 || prior.pct > 0.02f)) {
+        preScrubAnchor = prior.itemIndex.coerceIn(0, totalParagraphs)
+      }
+      val targetItem = (jumpToParagraph + 1).coerceIn(1, totalParagraphs)
+      listState.scrollToItem(targetItem, 0)
+      if (!touchExplorationEnabled) chromeVisible = false
+      if (prior != null && prior.itemIndex > 0) {
+        val pctInt = (prior.pct * 100).roundToInt().coerceIn(1, 100)
+        val result = snackbarHostState.showSnackbar(
+          message = "Перешли к закладке",
+          actionLabel = "К месту чтения ($pctInt%)",
+          duration = SnackbarDuration.Short,
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+          listState.scrollToItem(prior.itemIndex.coerceIn(0, totalParagraphs), prior.itemOffset.coerceAtLeast(0))
+          progressSaveUnlocked = true
+        }
+      }
+    } else if (initialSearchQuery.isNotBlank() && searchMatchParagraphs.isNotEmpty()) {
+      val prior = state.initialProgress
+      if (prior != null && (prior.itemIndex > 0 || prior.pct > 0.02f)) {
+        preScrubAnchor = prior.itemIndex.coerceIn(0, totalParagraphs)
+      }
+      activeMatchIndex = 0
+      val targetItem = (searchMatchParagraphs.first() + 1).coerceIn(1, totalParagraphs)
+      listState.scrollToItem(targetItem, 0)
+      chromeVisible = true
+    } else {
+      val saved = state.initialProgress
+      if (saved != null && saved.pct < 0.98f && (saved.itemIndex > 0 || saved.itemOffset > 0)) {
+        val targetIndex = saved.itemIndex.coerceIn(0, totalParagraphs)
+        listState.scrollToItem(targetIndex, saved.itemOffset.coerceAtLeast(0))
+        if (!touchExplorationEnabled) chromeVisible = false
+        val pctInt = (saved.pct * 100).roundToInt().coerceAtLeast(1)
+        val result = snackbarHostState.showSnackbar(
+          message = "Продолжаем с $pctInt%",
+          actionLabel = "С начала",
+          duration = SnackbarDuration.Short,
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+          onResetProgress(chapterId)
           listState.scrollToItem(0, 0)
         }
+      } else {
+        listState.scrollToItem(0, 0)
       }
     }
   }
 
   val latestSaveProgress by rememberUpdatedState(onSaveProgress)
   val latestProgressSaveUnlocked by rememberUpdatedState(progressSaveUnlocked)
-  val flushProgressNow = remember(chapterId, sessionKey, listState, readingProgressState) {
+  val flushProgressNow = remember(chapterId, sessionKey, listState, readingProgressState, isBookMode) {
     {
-      if (!explicitlyCompleted && latestProgressSaveUnlocked && restoredKey == sessionKey && listState.layoutInfo.totalItemsCount > 1) {
-        latestSaveProgress(
-          chapterId,
-          readingProgressState.value,
-          listState.firstVisibleItemIndex,
-          listState.firstVisibleItemScrollOffset,
-        )
+      if (!explicitlyCompleted && latestProgressSaveUnlocked && restoredKey == sessionKey) {
+        if (isBookMode) {
+          val pagesNow = bookPages
+          if (pagesNow.isNotEmpty()) {
+            val safeIdx = bookPageIndex.coerceIn(0, pagesNow.lastIndex)
+            val pct = bookProgressForPage(safeIdx, pagesNow.size)
+            val itemIdx = if (safeIdx == 0) 0 else (pagesNow[safeIdx].firstParagraphIndex + 1)
+            latestSaveProgress(chapterId, pct, itemIdx, 0)
+          }
+        } else if (listState.layoutInfo.totalItemsCount > 1) {
+          latestSaveProgress(
+            chapterId,
+            readingProgressState.value,
+            listState.firstVisibleItemIndex,
+            listState.firstVisibleItemScrollOffset,
+          )
+        }
       }
     }
   }
@@ -847,8 +955,9 @@ fun ReaderScreen(
     onDispose { latestFlushProgress() }
   }
 
-  LaunchedEffect(isReadyForChapter, sessionKey) {
-    if (!isReadyForChapter) return@LaunchedEffect
+  // Persist reading progress automatically in Scroll mode
+  LaunchedEffect(isReadyForChapter, sessionKey, isBookMode) {
+    if (!isReadyForChapter || isBookMode) return@LaunchedEffect
     var emittedInitial = false
     snapshotFlow { listState.isScrollInProgress }
       .filter { !it }
@@ -865,6 +974,19 @@ fun ReaderScreen(
       }
   }
 
+  // Persist reading progress automatically in Book mode as pages turn
+  LaunchedEffect(isReadyForChapter, sessionKey, isBookMode, bookPageIndex, bookPages.size) {
+    if (!isReadyForChapter || !isBookMode || bookPages.isEmpty()) return@LaunchedEffect
+    if (restoredKey == sessionKey && latestProgressSaveUnlocked) {
+      val safeIdx = bookPageIndex.coerceIn(0, bookPages.lastIndex)
+      val pct = bookProgressForPage(safeIdx, bookPages.size)
+      val itemIdx = if (safeIdx == 0) 0 else (bookPages[safeIdx].firstParagraphIndex + 1)
+      if (safeIdx > 0 || pct > 0.01f) {
+        latestSaveProgress(chapterId, pct, itemIdx, 0)
+      }
+    }
+  }
+
   val chapters = catalog?.chapters.orEmpty()
   val chapterNumbers = remember(chapters) { computeChapterNumbers(chapters) }
   val currentNumber = chapterNumbers[chapterId]
@@ -873,10 +995,16 @@ fun ReaderScreen(
   val nextChapter = if (currentIndex >= 0) chapters.getOrNull(currentIndex + 1) else null
 
   // Silent prefetch of the next chapter once reading progress reaches 75% (terminates after firing)
-  LaunchedEffect(nextChapter?.id, isReadyForChapter) {
+  LaunchedEffect(nextChapter?.id, isReadyForChapter, isBookMode) {
     val upcoming = nextChapter ?: return@LaunchedEffect
     if (!isReadyForChapter) return@LaunchedEffect
-    snapshotFlow { readingProgressState.value >= 0.75f }.first { it }
+    snapshotFlow {
+      if (isBookMode) {
+        bookPages.isNotEmpty() && bookProgressForPage(bookPageIndex, bookPages.size) >= 0.75f
+      } else {
+        readingProgressState.value >= 0.75f
+      }
+    }.first { it }
     onPrefetchChapter(upcoming)
   }
 
@@ -901,10 +1029,10 @@ fun ReaderScreen(
   Scaffold(
     snackbarHost = {
       val snackbarBottomPadding by animateDpAsState(
-        targetValue = if (chromeVisible) {
-          if (hasSectionPills) 144.dp else 96.dp
-        } else {
-          28.dp
+        targetValue = when {
+          isBookMode -> 108.dp
+          effectiveChromeVisible -> if (hasSectionPills) 144.dp else 96.dp
+          else -> 28.dp
         },
         animationSpec = KasaneruMotion.defaultSpatial(reducedMotion),
         label = "snackbarChromeOffset",
@@ -921,7 +1049,7 @@ fun ReaderScreen(
     Box(
       modifier = Modifier
         .fillMaxSize()
-        .nestedScroll(hideChromeNestedScroll)
+        .then(if (isBookMode) Modifier else Modifier.nestedScroll(hideChromeNestedScroll))
         .focusable()
         .onPreviewKeyEvent { event ->
           if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -937,6 +1065,8 @@ fun ReaderScreen(
             Key.Spacebar -> { scrollByPage(!event.isShiftPressed); true }
             Key.PageDown, Key.J -> { scrollByPage(true); true }
             Key.PageUp, Key.K -> { scrollByPage(false); true }
+            Key.DirectionRight -> { if (isBookMode) { scrollByPage(true); true } else false }
+            Key.DirectionLeft -> { if (isBookMode) { scrollByPage(false); true } else false }
             Key.Slash -> { chromeVisible = true; searchOpen = true; true }
             Key.B -> { showBookmarksSheet = true; true }
             Key.T -> { if (chapters.size > 1) showTocSheet = true; true }
@@ -944,7 +1074,7 @@ fun ReaderScreen(
               if (autoScrollActive) {
                 autoScrollActive = false
                 autoScrollPlaying = false
-              } else {
+              } else if (!isBookMode) {
                 chromeVisible = false
               }
               true
@@ -1109,23 +1239,105 @@ fun ReaderScreen(
             val readerBottomInsetDp = readerBottomSystemInsets.asPaddingValues().calculateBottomPadding()
 
             Box(modifier = Modifier.fillMaxSize()) {
-              LazyColumn(
-                state = listState,
-                modifier = Modifier
-                  .fillMaxSize()
-                  .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                  .pointerInput(handleReaderTap) {
-                    detectTapGestures(onTap = { pos -> handleReaderTap(pos.y) })
+              if (isBookMode) {
+                BookReaderView(
+                  chapterId = chapterId,
+                  eyebrow = eyebrow,
+                  title = title,
+                  japanese = japanese,
+                  kindPrefix = kindPrefix,
+                  words = words,
+                  classifiedParagraphs = classifiedParagraphs,
+                  firstNarrativeIndex = firstNarrativeIndex,
+                  sectionMarkers = sectionMarkers,
+                  bookmarkedIndices = bookmarkedIndices,
+                  prefs = prefs,
+                  activeSearchNeedle = activeSearchNeedle,
+                  currentPageIndex = bookPageIndex,
+                  preScrubPage = bookPreScrubPage,
+                  searchOpen = searchOpen,
+                  reducedMotion = reducedMotion,
+                  prevChapter = prevChapter,
+                  nextChapter = nextChapter,
+                  chapterNumbers = chapterNumbers,
+                  cachedIds = cachedIds,
+                  upcomingLabel = catalog?.upcoming,
+                  curlController = bookCurlController,
+                  onPagesComputed = { computedPages ->
+                    bookPages = computedPages
+                    if (computedPages.isNotEmpty() && restoredKey == sessionKey) {
+                      if (bookAnchorParagraph >= 0) {
+                        bookPageIndex = findPageForParagraph(computedPages, bookAnchorParagraph)
+                      } else {
+                        bookPageIndex = bookPageIndex.coerceIn(0, computedPages.lastIndex)
+                      }
+                    }
                   },
-                contentPadding = PaddingValues(
-                  start = prefs.horizontalPaddingDp.dp,
-                  end = prefs.horizontalPaddingDp.dp,
-                  top = statusBarTop + 72.dp,
-                  bottom = readerBottomInsetDp + if (searchOpen) 88.dp else if (hasSectionPills) 156.dp else 112.dp,
-                ),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(paragraphGapDp),
-              ) {
+                  onCommitPage = { nextPage ->
+                    progressSaveUnlocked = true
+                    bookPageIndex = nextPage
+                    bookAnchorParagraph = bookPages.getOrNull(nextPage)?.firstParagraphIndex ?: 0
+                  },
+                  onScrubPage = { targetPage ->
+                    progressSaveUnlocked = true
+                    bookPageIndex = targetPage
+                    bookAnchorParagraph = bookPages.getOrNull(targetPage)?.firstParagraphIndex ?: 0
+                  },
+                  onRememberScrubAnchor = { anchor ->
+                    if (bookPreScrubPage < 0) bookPreScrubPage = anchor
+                  },
+                  onReturnToAnchor = {
+                    val anchor = bookPreScrubPage
+                    bookPreScrubPage = -1
+                    if (anchor >= 0 && bookPages.isNotEmpty()) {
+                      val safeAnchor = anchor.coerceIn(0, bookPages.lastIndex)
+                      bookPageIndex = safeAnchor
+                      bookAnchorParagraph = bookPages.getOrNull(safeAnchor)?.firstParagraphIndex ?: 0
+                    }
+                  },
+                  onQuickCycleTheme = onQuickCycleTheme,
+                  onOpenParagraphActions = { idx -> selectedParagraphIndex = idx },
+                  onToggleBookmark = { idx, raw -> onToggleBookmark(chapterId, title, idx, raw) },
+                  onOpenLightbox = { spec, img -> lightboxImage = spec to img },
+                  onOpenNextChapter = {
+                    val upcoming = nextChapter
+                    if (upcoming != null) {
+                      explicitlyCompleted = true
+                      onSaveProgress(chapterId, 1f, totalParagraphs, 0)
+                      onOpenChapter(upcoming.id)
+                    }
+                  },
+                  onOpenPrevChapter = {
+                    val prev = prevChapter
+                    if (prev != null) {
+                      flushProgressNow()
+                      onOpenChapter(prev.id)
+                    }
+                  },
+                  onBackToToc = {
+                    flushProgressNow()
+                    onBack()
+                  },
+                  modifier = Modifier.fillMaxSize(),
+                )
+              } else {
+                LazyColumn(
+                  state = listState,
+                  modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                    .pointerInput(handleReaderTap) {
+                      detectTapGestures(onTap = { pos -> handleReaderTap(pos.y) })
+                    },
+                  contentPadding = PaddingValues(
+                    start = prefs.horizontalPaddingDp.dp,
+                    end = prefs.horizontalPaddingDp.dp,
+                    top = statusBarTop + 72.dp,
+                    bottom = readerBottomInsetDp + if (searchOpen) 88.dp else if (hasSectionPills) 156.dp else 112.dp,
+                  ),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.spacedBy(paragraphGapDp),
+                ) {
                 item(key = "chapter-header", contentType = "chapter-header") {
                   EditorialChapterHeader(
                     chapterId = chapterId,
@@ -1365,16 +1577,17 @@ fun ReaderScreen(
                   }
                 }
               }
+              }
 
               // Bottom area: search bar (above IME), compact status bar, or unified scrubber dock
-              val showScrubberDock = chromeVisible && totalParagraphs > 2 && !searchOpen
+              val showScrubberDock = !isBookMode && chromeVisible && totalParagraphs > 2 && !searchOpen
               Box(
                 modifier = Modifier
                   .align(Alignment.BottomCenter)
                   .fillMaxWidth(),
               ) {
                 androidx.compose.animation.AnimatedVisibility(
-                  visible = !showScrubberDock && !searchOpen,
+                  visible = !isBookMode && !showScrubberDock && !searchOpen,
                   enter = fadeIn(animationSpec = defaultFadeSpec),
                   exit = fadeOut(animationSpec = fastFadeSpec),
                   modifier = Modifier.align(Alignment.BottomCenter),
@@ -1557,7 +1770,7 @@ fun ReaderScreen(
 
                 // Native M3E 1.5.0 HorizontalFloatingToolbar for Hands-Free Auto-Scroll
                 androidx.compose.animation.AnimatedVisibility(
-                  visible = autoScrollActive && !showScrubberDock && !searchOpen,
+                  visible = !isBookMode && autoScrollActive && !showScrubberDock && !searchOpen,
                   enter = if (reducedMotion) fadeIn(animationSpec = fastFadeSpec) else slideInVertically(animationSpec = chromeEnterSlideSpec) { it } + fadeIn(animationSpec = fastFadeSpec),
                   exit = if (reducedMotion) fadeOut(animationSpec = fastFadeSpec) else slideOutVertically(animationSpec = chromeExitSlideSpec) { it } + fadeOut(animationSpec = fastFadeSpec),
                   modifier = Modifier
@@ -1668,19 +1881,37 @@ fun ReaderScreen(
         }
       }
 
-      // Soft top status-bar gradient scrim when TopAppBar is hidden
+      // Persistent top status-bar gradient scrim in Scroll mode (stays visible when floating TopAppBar is open
+      // so scrolling chapter text never mixes with the system status bar icons)
       val surfaceColor = MaterialTheme.colorScheme.surface
-      val topScrimBrush = remember(surfaceColor) {
-        Brush.verticalGradient(
-          colors = listOf(
-            surfaceColor,
-            surfaceColor.copy(alpha = 0.85f),
-            Color.Transparent,
-          ),
-        )
+      val showTopStatusScrim = !isBookMode && (!prefs.immersiveMode || effectiveChromeVisible)
+      val topScrimHeight by animateDpAsState(
+        targetValue = if (effectiveChromeVisible) statusBarTop + 68.dp else statusBarTop + 24.dp,
+        animationSpec = KasaneruMotion.defaultSpatial(reducedMotion),
+        label = "readerTopScrimHeight",
+      )
+      val topScrimBrush = remember(surfaceColor, effectiveChromeVisible) {
+        if (effectiveChromeVisible) {
+          Brush.verticalGradient(
+            colorStops = arrayOf(
+              0.00f to surfaceColor,
+              0.42f to surfaceColor.copy(alpha = 0.94f),
+              0.74f to surfaceColor.copy(alpha = 0.56f),
+              1.00f to Color.Transparent,
+            ),
+          )
+        } else {
+          Brush.verticalGradient(
+            colorStops = arrayOf(
+              0.00f to surfaceColor,
+              0.55f to surfaceColor.copy(alpha = 0.90f),
+              1.00f to Color.Transparent,
+            ),
+          )
+        }
       }
       AnimatedVisibility(
-        visible = !chromeVisible,
+        visible = showTopStatusScrim,
         enter = fadeIn(animationSpec = defaultFadeSpec),
         exit = fadeOut(animationSpec = fastFadeSpec),
         modifier = Modifier.align(Alignment.TopCenter),
@@ -1688,14 +1919,14 @@ fun ReaderScreen(
         Box(
           modifier = Modifier
             .fillMaxWidth()
-            .height(statusBarTop + 20.dp)
+            .height(topScrimHeight)
             .background(topScrimBrush),
         )
       }
 
-      // Floating TopAppBar with M3 Expressive spatial slide + clean effects fade
+      // Floating TopAppBar with M3 Expressive spatial slide + clean effects fade (permanently visible in Book mode)
       AnimatedVisibility(
-        visible = chromeVisible,
+        visible = effectiveChromeVisible,
         enter = if (reducedMotion) {
           fadeIn(animationSpec = fastFadeSpec)
         } else {
@@ -1746,6 +1977,7 @@ fun ReaderScreen(
               listState = listState,
               styledTitle = styledTitle,
               canOpenToc = chapters.size > 1,
+              alwaysShow = isBookMode,
               reducedMotion = reducedMotion,
               onOpenToc = { showTocSheet = true },
               modifier = Modifier.weight(1f),
@@ -1889,6 +2121,22 @@ fun ReaderScreen(
                     expanded = showOverflowMenu,
                     onDismissRequest = { showOverflowMenu = false },
                   ) {
+                    DropdownMenuItem(
+                      text = {
+                        Text(if (isBookMode) "Режим «Свиток»" else "Режим «Книга»")
+                      },
+                      leadingIcon = {
+                        Icon(
+                          imageVector = if (isBookMode) KasaneruIcons.ViewStream else KasaneruIcons.AutoStories,
+                          contentDescription = null,
+                          tint = MaterialTheme.colorScheme.primary,
+                        )
+                      },
+                      onClick = {
+                        showOverflowMenu = false
+                        onSetReadingMode(if (isBookMode) ReadingMode.SCROLL else ReadingMode.BOOK)
+                      },
+                    )
                     if (chapters.size > 1) {
                       DropdownMenuItem(
                         text = { Text("Содержание глав") },
@@ -1905,27 +2153,29 @@ fun ReaderScreen(
                         },
                       )
                     }
-                    DropdownMenuItem(
-                      text = { Text(if (autoScrollActive) "Выключить автопрокрутку" else "Автопрокрутка") },
-                      leadingIcon = {
-                        Icon(
-                          imageVector = if (autoScrollActive) KasaneruIcons.Pause else KasaneruIcons.PlayArrow,
-                          contentDescription = null,
-                          tint = if (autoScrollActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                      },
-                      onClick = {
-                        showOverflowMenu = false
-                        if (autoScrollActive) {
-                          autoScrollActive = false
-                          autoScrollPlaying = false
-                        } else {
-                          autoScrollActive = true
-                          autoScrollPlaying = true
-                          chromeVisible = false
-                        }
-                      },
-                    )
+                    if (!isBookMode) {
+                      DropdownMenuItem(
+                        text = { Text(if (autoScrollActive) "Выключить автопрокрутку" else "Автопрокрутка") },
+                        leadingIcon = {
+                          Icon(
+                            imageVector = if (autoScrollActive) KasaneruIcons.Pause else KasaneruIcons.PlayArrow,
+                            contentDescription = null,
+                            tint = if (autoScrollActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                          )
+                        },
+                        onClick = {
+                          showOverflowMenu = false
+                          if (autoScrollActive) {
+                            autoScrollActive = false
+                            autoScrollPlaying = false
+                          } else {
+                            autoScrollActive = true
+                            autoScrollPlaying = true
+                            chromeVisible = false
+                          }
+                        },
+                      )
+                    }
                     DropdownMenuItem(
                       text = { Text("Обновить текст главы") },
                       leadingIcon = {
@@ -1973,13 +2223,21 @@ fun ReaderScreen(
       reducedMotion = reducedMotion,
       onJumpToParagraph = { pIdx ->
         showBookmarksSheet = false
-        chromeVisible = false
-        val targetIdx = (pIdx + 1).coerceIn(1, totalParagraphs.coerceAtLeast(1))
-        scope.launch {
-          if (reducedMotion) {
-            listState.scrollToItem(targetIdx, 0)
-          } else {
-            listState.animateScrollToItem(targetIdx, 0)
+        if (isBookMode) {
+          if (bookPreScrubPage < 0) bookPreScrubPage = bookPageIndex
+          bookAnchorParagraph = pIdx
+          if (bookPages.isNotEmpty()) {
+            bookPageIndex = findPageForParagraph(bookPages, pIdx)
+          }
+        } else {
+          chromeVisible = false
+          val targetIdx = (pIdx + 1).coerceIn(1, totalParagraphs.coerceAtLeast(1))
+          scope.launch {
+            if (reducedMotion) {
+              listState.scrollToItem(targetIdx, 0)
+            } else {
+              listState.animateScrollToItem(targetIdx, 0)
+            }
           }
         }
       },
@@ -2108,12 +2366,13 @@ private fun ReaderTopTitlePill(
   listState: LazyListState,
   styledTitle: AnnotatedString,
   canOpenToc: Boolean,
+  alwaysShow: Boolean = false,
   reducedMotion: Boolean,
   onOpenToc: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val showTitleInTopBar by remember(listState) {
-    derivedStateOf { listState.firstVisibleItemIndex > 0 }
+  val showTitleInTopBar by remember(listState, alwaysShow) {
+    derivedStateOf { alwaysShow || listState.firstVisibleItemIndex > 0 }
   }
   val defaultFadeSpec = KasaneruMotion.defaultEffects<Float>(reducedMotion)
   val fastFadeSpec = KasaneruMotion.fastEffects<Float>(reducedMotion)
@@ -2406,7 +2665,7 @@ private class DropCapLayoutCache {
  * Line-2 baseline alignment, then flows the remaining paragraph full-width underneath.
  */
 @Composable
-private fun DropCapParagraph(
+internal fun DropCapParagraph(
   text: AnnotatedString,
   textStyle: TextStyle,
   textColor: Color,
@@ -2831,7 +3090,7 @@ private fun ChapterScrubberDock(
             Slider(
               state = sliderState,
               colors = SliderDefaults.colors(
-                inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                inactiveTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
               ),
               onValueChange = { v ->
                 if (!dragging) {
@@ -3333,7 +3592,7 @@ private fun ChapterBookmarksSheet(
 }
 
 @Composable
-private fun PagerCard(
+internal fun PagerCard(
   direction: String,
   title: String,
   isForward: Boolean,
@@ -3459,7 +3718,7 @@ private fun PagerCardContent(
 }
 
 @Composable
-private fun ChapterIllustration(
+internal fun ChapterIllustration(
   spec: ChapterImageSpec,
   onOpenLightbox: (ImageBitmap) -> Unit,
   modifier: Modifier = Modifier,

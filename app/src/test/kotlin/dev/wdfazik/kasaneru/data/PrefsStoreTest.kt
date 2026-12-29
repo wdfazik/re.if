@@ -208,4 +208,22 @@ class PrefsStoreTest {
     restored.importBackupJson(backup)
     assertEquals("Ключевой момент петли", restored.bookmarksFor(IfRoute.GREED).first().single().note)
   }
+
+  @Test
+  fun readingModePersistsSurvivesStyleResetAndBackupRoundTrip() = runTest {
+    assertEquals(ReadingMode.SCROLL, store.prefs.first().readingMode)
+
+    store.updatePrefs { it.copy(readingMode = ReadingMode.BOOK, fontSizeSp = 24f) }
+    assertEquals(ReadingMode.BOOK, store.prefs.first().readingMode)
+
+    // Resetting typography style should preserve the chosen reading mode
+    store.resetReaderStyle()
+    assertEquals(ReadingMode.BOOK, store.prefs.first().readingMode)
+    assertEquals(19f, store.prefs.first().fontSizeSp, 0.001f)
+
+    val backup = store.exportBackupJson()
+    val fresh = PrefsStore(InMemoryPreferencesDataStore())
+    fresh.importBackupJson(backup)
+    assertEquals(ReadingMode.BOOK, fresh.prefs.first().readingMode)
+  }
 }

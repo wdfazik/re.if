@@ -36,6 +36,7 @@ fun AboutDialog(
   AlertDialog(
     onDismissRequest = onDismiss,
     shape = MaterialTheme.shapes.extraLarge,
+    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     icon = {
       Icon(
         imageVector = KasaneruIcons.AutoStories,
@@ -75,6 +76,10 @@ fun AboutDialog(
           onDismiss()
         },
         shapes = ButtonDefaults.shapes(),
+        colors = ButtonDefaults.filledTonalButtonColors(
+          containerColor = MaterialTheme.colorScheme.primaryContainer,
+          contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ),
       ) {
         Icon(
           imageVector = KasaneruIcons.OpenInBrowser,
