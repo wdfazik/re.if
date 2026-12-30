@@ -21,6 +21,7 @@ import dev.wdfazik.kasaneru.data.formatJapaneseTitle
 import dev.wdfazik.kasaneru.data.hasFracturedTitle
 import dev.wdfazik.kasaneru.data.hasKatakana
 import dev.wdfazik.kasaneru.ui.theme.LocalReducedMotion
+import dev.wdfazik.kasaneru.ui.theme.LocalTitleEchoColor
 
 private val ConvergenceEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
@@ -47,7 +48,7 @@ fun ChapterTitleText(
 ) {
   val reducedMotion = LocalReducedMotion.current
   val hasFracture = remember(title) { hasFracturedTitle(title) }
-  val seal = MaterialTheme.colorScheme.tertiary
+  val seal = LocalTitleEchoColor.current
   val accent = MaterialTheme.colorScheme.primary
   val styled = remember(title, color, seal, accent, variant) {
     formatChapterTitle(
@@ -103,7 +104,7 @@ fun JapaneseTitleText(
 ) {
   val reducedMotion = LocalReducedMotion.current
   val hasKana = remember(japanese) { hasKatakana(japanese) }
-  val seal = MaterialTheme.colorScheme.tertiary
+  val seal = LocalTitleEchoColor.current
   val styled = remember(japanese, seal, variant) {
     formatJapaneseTitle(
       japanese = japanese,

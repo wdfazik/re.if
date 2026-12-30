@@ -1,7 +1,10 @@
 package dev.wdfazik.kasaneru.data
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.sp
+import dev.wdfazik.kasaneru.ui.theme.staticColorSchemeFor
+import dev.wdfazik.kasaneru.ui.theme.titleEchoColorFor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -212,5 +215,42 @@ class TextFormattingTest {
     assertEquals(2, nums["chapter-02"])
     assertEquals(null, nums["chapter-final"])
     assertEquals(null, nums["afterword"])
+  }
+
+  @Test
+  fun titleEchoColorMeetsContrastAcrossAllThemesAndRoutes() {
+    fun contrastRatio(a: Color, b: Color): Float {
+      val la = a.luminance()
+      val lb = b.luminance()
+      val hi = maxOf(la, lb)
+      val lo = minOf(la, lb)
+      return (hi + 0.05f) / (lo + 0.05f)
+    }
+
+    val staticThemes = listOf(
+      ReaderTheme.NIGHT,
+      ReaderTheme.OLED,
+      ReaderTheme.PAPER,
+      ReaderTheme.SEPIA,
+    )
+    for (route in IfRoute.entries) {
+      for (theme in staticThemes) {
+        val accents = if (theme == ReaderTheme.SEPIA) SepiaAccent.entries else listOf(SepiaAccent.ROUTE)
+        for (accent in accents) {
+          val scheme = staticColorSchemeFor(theme, route, accent)
+          val echo = titleEchoColorFor(theme, route, accent, scheme)
+          val surfaceContrast = contrastRatio(echo, scheme.surface)
+          val rowContrast = contrastRatio(echo, scheme.surfaceContainerLow)
+          assertTrue(
+            "Low surface contrast ($surfaceContrast) for $route / $theme / $accent",
+            surfaceContrast >= 4.5f,
+          )
+          assertTrue(
+            "Low row contrast ($rowContrast) for $route / $theme / $accent",
+            rowContrast >= 4.5f,
+          )
+        }
+      }
+    }
   }
 }

@@ -250,7 +250,7 @@ fun formatChapterTitle(
       }
       val ghost = 1f - glyphSettled
       val breath = (0.5 - 0.5 * cos(phase * 2.0 * PI - idx * stepRad)).toFloat()
-      val baseAlpha = (0.94f - idx * 0.024f).coerceAtLeast(0.74f)
+      val baseAlpha = (0.98f - idx * 0.012f).coerceAtLeast(0.88f)
       val staticShift = (if (idx % 2 == 0) -1f else 1f) * (0.010f + (idx % 3) * 0.004f)
 
       val sealMix: Float
@@ -261,29 +261,29 @@ fun formatChapterTitle(
       val shadowColor: Color
 
       if (variant == TitleEchoVariant.Toc) {
-        // TOC: zero spatial movement — calm ink-lumen & soft afterimage breath
-        sealMix = 0.48f + breath * 0.16f
-        alpha = (baseAlpha - breath * 0.10f).coerceIn(0.64f, 0.96f)
+        // TOC: zero spatial movement — high-contrast theme echo tint & crisp subtle glow
+        sealMix = 0.88f + breath * 0.08f
+        alpha = (baseAlpha - breath * 0.05f).coerceIn(0.84f, 1.0f)
         shift = BaselineShift(staticShift)
-        shadowOffset = Offset(x = 1.4f + breath * 0.8f, y = -0.6f)
-        shadowBlur = 2.0f + breath * 2.2f
-        shadowColor = lerp(accentColor, sealColor, 0.35f + breath * 0.35f)
-          .copy(alpha = 0.16f + breath * 0.12f)
+        shadowOffset = Offset(x = 1.2f + breath * 0.6f, y = -0.4f)
+        shadowBlur = 1.8f + breath * 1.8f
+        shadowColor = lerp(accentColor, sealColor, 0.55f + breath * 0.25f)
+          .copy(alpha = 0.14f + breath * 0.10f)
       } else {
-        // Chapter Header: monotonic convergence + whisper-subtle levitation & layered afterimage
-        sealMix = (0.48f + breath * 0.24f + ghost * 0.18f).coerceAtMost(0.90f)
-        alpha = (baseAlpha - breath * 0.12f - ghost * 0.34f).coerceIn(0.42f, 0.96f)
+        // Chapter Header: monotonic convergence + high-contrast theme echo tint
+        sealMix = (0.90f + breath * 0.06f + ghost * 0.04f).coerceAtMost(1.0f)
+        alpha = (baseAlpha - breath * 0.06f - ghost * 0.34f).coerceIn(0.46f, 1.0f)
         shift = BaselineShift(staticShift + breath * 0.018f - ghost * 0.022f)
         shadowOffset = Offset(
-          x = 1.8f + breath * 1.8f + ghost * 4.5f,
-          y = -0.8f - breath * 0.6f + ghost * 1.0f,
+          x = 1.6f + breath * 1.6f + ghost * 4.5f,
+          y = -0.6f - breath * 0.5f + ghost * 1.0f,
         )
-        shadowBlur = 2.4f + breath * 3.2f + ghost * 5.0f
+        shadowBlur = 2.2f + breath * 2.8f + ghost * 5.0f
         shadowColor = lerp(
           accentColor,
           sealColor,
-          (0.40f + breath * 0.40f + ghost * 0.20f).coerceAtMost(1f),
-        ).copy(alpha = 0.20f + breath * 0.16f + ghost * 0.14f)
+          (0.55f + breath * 0.30f + ghost * 0.15f).coerceAtMost(1f),
+        ).copy(alpha = 0.18f + breath * 0.14f + ghost * 0.12f)
       }
 
       val tint = lerp(baseColor, sealColor, sealMix).copy(alpha = alpha)
@@ -291,8 +291,8 @@ fun formatChapterTitle(
         SpanStyle(
           fontFamily = FontFamily.SansSerif,
           fontStyle = FontStyle.Normal,
-          fontWeight = FontWeight.Medium,
-          fontSize = 0.76.em,
+          fontWeight = FontWeight.SemiBold,
+          fontSize = 0.82.em,
           letterSpacing = 1.4.sp,
           color = tint,
           baselineShift = shift,

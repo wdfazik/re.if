@@ -244,6 +244,7 @@ import dev.wdfazik.kasaneru.ui.theme.KasaneruExtendedShapes
 import dev.wdfazik.kasaneru.ui.theme.KasaneruMotion
 import dev.wdfazik.kasaneru.ui.theme.KasaneruSerifFontFamily
 import dev.wdfazik.kasaneru.ui.theme.LocalReducedMotion
+import dev.wdfazik.kasaneru.ui.theme.LocalTitleEchoColor
 import dev.wdfazik.kasaneru.ui.theme.readerFontFamily
 import dev.wdfazik.kasaneru.ui.theme.rememberExpressivePressShape
 import dev.wdfazik.kasaneru.ui.theme.rememberExpressiveSelectableShape
@@ -1012,7 +1013,7 @@ fun ReaderScreen(
   val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
   val title = state.content?.title ?: state.meta?.title ?: chapterId
   val onSurfaceColor = MaterialTheme.colorScheme.onSurface
-  val sealColor = MaterialTheme.colorScheme.tertiary
+  val sealColor = LocalTitleEchoColor.current
   val accentColor = MaterialTheme.colorScheme.primary
   val styledTitle = remember(title, onSurfaceColor, sealColor, accentColor) {
     formatChapterTitle(title, onSurfaceColor, sealColor, accentColor)
@@ -3665,7 +3666,7 @@ private fun PagerCardContent(
   titleColor: Color,
   iconTint: Color,
 ) {
-  val seal = MaterialTheme.colorScheme.tertiary
+  val seal = LocalTitleEchoColor.current
   val accent = MaterialTheme.colorScheme.primary
   val styledTitle = remember(title, titleColor, seal, accent) {
     formatChapterTitle(title, titleColor, seal, accent)

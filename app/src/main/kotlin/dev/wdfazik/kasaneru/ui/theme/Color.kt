@@ -4,6 +4,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import dev.wdfazik.kasaneru.data.IfRoute
 import dev.wdfazik.kasaneru.data.ReaderTheme
 import dev.wdfazik.kasaneru.data.SepiaAccent
@@ -487,6 +488,46 @@ fun staticColorSchemeFor(
       ReaderTheme.OLED -> PrideOledColorScheme
       ReaderTheme.PAPER -> PridePaperColorScheme
       ReaderTheme.SEPIA -> PrideSepiaColorScheme
+    }
+  }
+}
+
+/**
+ * Returns a high-contrast theme-aware highlight color for fractured title letters («Повторять»)
+ * and Japanese katakana echo across every theme, route, and Sepia accent.
+ */
+fun titleEchoColorFor(
+  readerTheme: ReaderTheme,
+  route: IfRoute,
+  sepiaAccent: SepiaAccent = SepiaAccent.ROUTE,
+  colorScheme: ColorScheme? = null,
+): Color {
+  if (readerTheme == ReaderTheme.SYSTEM && colorScheme != null) {
+    val surfaceLum = colorScheme.surface.luminance()
+    val candidates = listOf(colorScheme.tertiary, colorScheme.primary, colorScheme.error)
+    val best = candidates.firstOrNull { candidate ->
+      val lum = candidate.luminance()
+      val hi = maxOf(lum, surfaceLum)
+      val lo = minOf(lum, surfaceLum)
+      (hi + 0.05f) / (lo + 0.05f) >= 4.5f
+    }
+    return best ?: colorScheme.primary
+  }
+  if (readerTheme == ReaderTheme.SEPIA && sepiaAccent == SepiaAccent.BROWN) {
+    return Color(0xFFA12A24)
+  }
+  return when (route) {
+    IfRoute.GREED -> when (readerTheme) {
+      ReaderTheme.NIGHT, ReaderTheme.SYSTEM -> Color(0xFFF27086)
+      ReaderTheme.OLED -> Color(0xFFF4788D)
+      ReaderTheme.PAPER -> Color(0xFFB82945)
+      ReaderTheme.SEPIA -> Color(0xFFA82824)
+    }
+    IfRoute.PRIDE -> when (readerTheme) {
+      ReaderTheme.NIGHT, ReaderTheme.SYSTEM -> Color(0xFFF0BA63)
+      ReaderTheme.OLED -> Color(0xFFF2BE68)
+      ReaderTheme.PAPER -> Color(0xFF9A4D06)
+      ReaderTheme.SEPIA -> Color(0xFF941E14)
     }
   }
 }
